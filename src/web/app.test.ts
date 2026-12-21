@@ -301,6 +301,28 @@ describe('the app’s settings', () => {
   });
 });
 
+describe('every page', () => {
+  test('starts with the doctype, so browsers lay it out by the standards', async () => {
+    const { request, db } = setup();
+    const { cookie } = await redeemed(request, db);
+    const pages = [
+      await request('/sign-in'),
+      await request('/redeem'),
+      await request('/nothing-here'),
+      await request('/sign-in', { form: { number: '1'.repeat(1024 * 1024) } }),
+      await request('/', { cookie }),
+      await request('/pool', { cookie }),
+      await request('/add', { cookie }),
+      await request('/stats', { cookie }),
+      await request('/nothing-here', { cookie }),
+    ];
+    for (const page of pages) {
+      const html = await page.text();
+      expect([page.status, html.slice(0, 32)]).toEqual([page.status, '<!DOCTYPE html><html lang="en"><']);
+    }
+  });
+});
+
 describe('the skip link', () => {
   test('is the first link on every app page and jumps to the main content', async () => {
     const { request, db } = setup();

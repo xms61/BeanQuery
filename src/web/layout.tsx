@@ -1,3 +1,4 @@
+import { html } from 'hono/html';
 import type { Child } from 'hono/jsx';
 import { assetVersion } from './assets/style.js';
 import { pageTheme } from './context.js';
@@ -5,10 +6,13 @@ import { pageTheme } from './context.js';
 /** The current section of the app, which the sidebar marks. */
 export type Section = 'library' | 'pool' | 'add' | 'roasters' | 'stats' | 'gear' | 'account' | 'admin' | 'impressum';
 
-/** `scripts` are extra scripts of the app's own that one page needs, loaded before the app's script. */
+/**
+ * `scripts` are extra scripts of the app's own that one page needs, loaded before the app's script. JSX can't write a
+ * doctype, and without one a browser lays the page out in quirks mode, so Hono's `html` puts it in front.
+ */
 function Document(props: { title: string; scripts?: string[] | undefined; children: Child }) {
   const theme = pageTheme();
-  return (
+  const page = (
     <html lang="en" data-theme={theme === 'system' ? undefined : theme}>
       <head>
         <meta charset="utf-8" />
@@ -23,6 +27,7 @@ function Document(props: { title: string; scripts?: string[] | undefined; childr
       <body>{props.children}</body>
     </html>
   );
+  return html`<!DOCTYPE html>${page}`;
 }
 
 /** A page inside the app, with the sidebar and the footer. */
