@@ -26,7 +26,6 @@ export function reminders(
   if (!/^\d{4}-\d{2}-\d{2}$/.test(today) || addDays(today, 0) !== today) {
     throw new Error(`today must be a date as YYYY-MM-DD, not ${today}`);
   }
-  const horizon = addDays(today, comingUpDays);
   const rows = db
     .prepare(
       `SELECT b.id, b.roast_date, b.portion_from, b.peak_to, b.mid_peak, b.mid_peak_dismissed, b.state,
@@ -41,18 +40,27 @@ export function reminders(
   const comingUp: Reminder[] = [];
   for (const row of rows) {
     const roastDate = String(row.roast_date);
-    const base = { bagId: Number(row.id), roaster: String(row.roaster), coffee: String(row.coffee) };
-    const portion = { ...base, event: 'portion' as const, dueOn: addDays(roastDate, Number(row.portion_from)) };
-    const midPeak = { ...base, event: 'mid_peak' as const, dueOn: addDays(roastDate, Number(row.mid_peak)) };
+    const reminder = (event: Reminder['event'], day: number): Reminder => ({
+      bagId: Number(row.id),
+      roaster: String(row.roaster),
+      coffee: String(row.coffee),
+      event,
+      dueOn: addDays(roastDate, day),
+    });
+    // Compared as day numbers, and turned into a date only once it is shown: a plan can hold any whole number of days,
+    // and one far enough out has no date.
+    const day = daysBetween(roastDate, today);
+    const horizon = day + comingUpDays;
+    const portion = Number(row.portion_from);
+    const midPeak = Number(row.mid_peak);
 
     if (row.state === 'sealed') {
-      const peakEnds = addDays(roastDate, Number(row.peak_to));
-      if (portion.dueOn <= today && today <= peakEnds) due.push(portion);
-      else if (today < portion.dueOn && portion.dueOn <= horizon) comingUp.push(portion);
+      if (portion <= day && day <= Number(row.peak_to)) due.push(reminder('portion', portion));
+      else if (day < portion && portion <= horizon) comingUp.push(reminder('portion', portion));
     }
     if (row.mid_peak_dismissed === 0) {
-      if (midPeak.dueOn <= today && today < addDays(midPeak.dueOn, midPeakShownDays)) due.push(midPeak);
-      else if (today < midPeak.dueOn && midPeak.dueOn <= horizon) comingUp.push(midPeak);
+      if (midPeak <= day && day < midPeak + midPeakShownDays) due.push(reminder('mid_peak', midPeak));
+      else if (day < midPeak && midPeak <= horizon) comingUp.push(reminder('mid_peak', midPeak));
     }
   }
   const byDate = (a: Reminder, b: Reminder) => a.dueOn.localeCompare(b.dueOn) || a.bagId - b.bagId;
@@ -71,4 +79,8 @@ export function dismissMidPeak(db: DatabaseSync, accountId: number, bagId: numbe
 function addDays(date: string, days: number): string {
   const time = Date.parse(`${date}T00:00:00Z`);
   return Number.isNaN(time) ? '' : new Date(time + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
