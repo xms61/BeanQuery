@@ -37,6 +37,7 @@ const textPairs: [string, string, string][] = [
   ['phase-rested-ink', 'phase-resting-bg', 'the Rested pill'],
   ['phase-peak', 'phase-peak-bg', 'the Peak pill'],
   ['phase-past', 'phase-past-bg', 'the Past pill'],
+  ['phase-frozen', 'phase-frozen-bg', 'the Frozen pill'],
   ['phase-rested-ink', 'bg-surface', 'rest dates on the bag page'],
   ['freeze-default', 'bg-surface', 'portion and freeze dates on the bag page'],
   ['phase-peak', 'bg-surface', 'peak dates on the bag page'],

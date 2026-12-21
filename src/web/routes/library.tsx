@@ -1,5 +1,5 @@
 import { type Context, Hono } from 'hono';
-import { bagDetail, type LibraryBag, type LibraryFilter, library, type Phase } from '../../bag/library.js';
+import { bagDetail, daysBetween, type LibraryBag, type LibraryFilter, library, type Phase } from '../../bag/library.js';
 import { type BagState, setBagState } from '../../bag/manage.js';
 import { dismissMidPeak, type Reminder, reminders } from '../../bag/reminders.js';
 import { bagToForm, VerdictFields } from '../bag-form.js';
@@ -377,7 +377,8 @@ function BagPage(props: { detail: NonNullable<ReturnType<typeof bagDetail>>; tod
 
       <section class="card">
         <p>
-          <PhasePill phase={phase} /> <strong>{phaseSentence(phase, day, roastDate, plan)}</strong>
+          <PhasePill phase={phase} />{' '}
+          <strong>{phaseSentence(phase, day, roastDate, plan, bag.personal?.frozen_on ?? null)}</strong>
         </p>
         {roastDate !== null && plan !== null && (
           <>
@@ -577,7 +578,12 @@ function phaseSentence(
   day: number | null,
   roastDate: string | null,
   plan: NonNullable<ReturnType<typeof bagDetail>>['bag']['plan'],
+  frozenOn: string | null,
 ): string {
+  if (phase === 'frozen') {
+    const at = frozenOn !== null && roastDate !== null ? ` (${dayLabel(daysBetween(roastDate, frozenOn))})` : '';
+    return `${frozenOn === null ? 'No freeze date' : `Frozen on ${dayMonth(frozenOn)}${at}`}. Brew from frozen any time.`;
+  }
   if (roastDate === null || day === null) return 'No roast date, so no plan dates.';
   const today = `Day ${dayLabel(day)}.`;
   if (plan === null) return `${today} No plan.`;

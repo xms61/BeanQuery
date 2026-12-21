@@ -47,6 +47,7 @@ export const phaseLabels: Record<Phase, string> = {
   rested: 'Rested',
   peak: 'In peak',
   past: 'Past peak',
+  frozen: 'Frozen',
   no_roast_date: 'No roast date',
   no_plan: 'No plan',
 };

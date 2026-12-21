@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-10-12
+last-verified: 2026-12-21
 ---
 
 # Bag JSON contract, `beanquery.bags/v1`
@@ -134,7 +134,7 @@ Dates are `YYYY-MM-DD`.
 - **Pasting onto an existing bag** replaces the bag's own fields that the JSON carries, and keeps the `personal` fields it leaves out.
   - The `coffee` facts go through matching again, as for a new bean. On a pool coffee they fill gaps, and each differing value is shown with a "Use mine" button. Using one edits the pool coffee for every account, as a manual edit does. On the user's private coffee they are edited in place.
   - `personal.private: true` on a published bag makes the bean private, and `false` on a private one publishes it.
-- **Dates come from offsets.** The app adds the plan's offsets to `roast_date.date` and works out today's phase. It never recomputes the windows.
+- **Dates come from offsets.** The app adds the plan's offsets to `roast_date.date` and works out today's phase. It never recomputes the windows. While `personal.state` is `frozen`, the phase is Frozen whatever the day, because frozen coffee stops aging.
 
 - **Not carried.** The app's own bookkeeping (row ids, timestamps, whether a bag came from JSON or manual entry, the raw pasted payload) is not part of the contract. An export and its re-import match on every field above.
 
