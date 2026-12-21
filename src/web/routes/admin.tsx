@@ -551,7 +551,10 @@ function coffeePage(
           </tbody>
         </table>
       </section>
-      <p class="muted small">Undoing a rename is refused when another pool coffee has taken the old name since.</p>
+      <p class="muted small">
+        Undoing an altitude that was set or cleared undoes both its ends. Undoing a rename is refused when another pool
+        coffee has taken the old name since.
+      </p>
     </AdminPage>,
     status,
   );

@@ -49,7 +49,7 @@ editRoutes.post('/add/manual', async (c) => {
   });
   if (result.status === 'saved') {
     if (result.differences.length === 0) return c.redirect(`/bags/${result.bagIds[0]}`, 303);
-    return c.html(<SavedPage c={c} accountId={accountId} bagIds={result.bagIds} differences={result.differences} />);
+    return c.html(<SavedPage admin={c.var.admin} bagIds={result.bagIds} differences={result.differences} />);
   }
   return c.html(
     <ManualPage admin={c.var.admin} values={values} answers={answers} result={result} from={start} fromId={from} />,
@@ -186,7 +186,7 @@ editRoutes.post('/bags/:id/repaste', async (c) => {
     return c.html(
       <AppPage title="Pasted" section="library" admin={c.var.admin}>
         <h1>Pasted onto the bag</h1>
-        <Differences c={c} accountId={accountId} bagIds={[bagId]} differences={result.differences} />
+        <Differences bagIds={[bagId]} differences={result.differences} />
         <a class="button" href={`/bags/${bagId}`}>
           Back to the bag
         </a>

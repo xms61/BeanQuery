@@ -258,27 +258,48 @@ export function editLog(db: DatabaseSync, adminId: number, coffeeId: number): Ed
 
 /**
  * Undoes one logged edit: the field goes back to the edit's old value, and the undo is logged as an edit of its own,
- * so it can be undone too. Undoing a rename whose old name another pool coffee of the roaster has taken since is
- * refused with `name_taken` and that coffee's id.
+ * so it can be undone too. An altitude bound that was set or cleared goes back with the other one. Undoing a rename
+ * whose old name another pool coffee of the roaster has taken since is refused with `name_taken` and that coffee's id.
  */
 export function undoEdit(db: DatabaseSync, adminId: number, editId: number): AdminCoffeeResult {
   if (!isAdmin(db, adminId)) return notAdmin;
   return inTransaction(db, () => {
     const edit = db
       .prepare(
-        `SELECT e.coffee_id, e.field, e.old_value FROM coffee_edit e JOIN coffee c ON c.id = e.coffee_id
-         WHERE e.id = ? AND c.owner_account_id IS NULL`,
+        `SELECT e.id, e.coffee_id, e.field, e.old_value, e.new_value
+         FROM coffee_edit e JOIN coffee c ON c.id = e.coffee_id WHERE e.id = ? AND c.owner_account_id IS NULL`,
       )
       .get(editId);
     if (edit === undefined) return { status: 'not_found' };
     const coffeeId = Number(edit.coffee_id);
     const facts = readCoffee(db, coffeeId) as CoffeeFacts;
-    setFact(facts, String(edit.field), edit.old_value === null ? null : String(edit.old_value));
+    for (const { field, old_value } of [edit, ...editOfOtherBound(db, edit)]) {
+      setFact(facts, String(field), old_value === null ? null : String(old_value));
+    }
     // The old value can clash with values edited since, such as a minimum altitude above today's maximum.
     const parsed = parseCoffee(facts);
     if (!parsed.ok) return { status: 'invalid', errors: parsed.errors };
     return writeCoffeeFacts(db, adminId, coffeeId, parsed.value);
   });
+}
+
+/**
+ * For an edit that set or cleared one altitude bound, the edit of the other bound saved with it: a coffee has both
+ * bounds or neither, so neither edit can be undone alone. Empty for any other edit.
+ */
+function editOfOtherBound(db: DatabaseSync, edit: Record<string, unknown>): Record<string, unknown>[] {
+  if (edit.old_value !== null && edit.new_value !== null) return [];
+  // One transaction logs both, the minimum first, so the other bound's row is the next one or the one before.
+  const other =
+    edit.field === 'altitude_min_m'
+      ? { id: Number(edit.id) + 1, field: 'altitude_max_m' }
+      : edit.field === 'altitude_max_m'
+        ? { id: Number(edit.id) - 1, field: 'altitude_min_m' }
+        : undefined;
+  if (other === undefined) return [];
+  return db
+    .prepare('SELECT field, old_value FROM coffee_edit WHERE id = ? AND field = ? AND coffee_id = ?')
+    .all(other.id, other.field, Number(edit.coffee_id));
 }
 
 /**

@@ -8,7 +8,7 @@ import { pasteLimits } from '../contract/bag-json.js';
 import { migrate } from '../db/migrate.js';
 import { openDatabase } from '../db.js';
 import { importRoasters } from '../roaster/import.js';
-import { editCoffee, moveBag, useMine } from './edit.js';
+import { editCoffee, moveBag, stillDiffering, useMine } from './edit.js';
 
 const fixture = JSON.parse(
   readFileSync(new URL('../contract/fixtures/owner-bags-2026-10-12.json', import.meta.url), 'utf8'),
@@ -47,6 +47,24 @@ describe('editCoffee', () => {
       { account_id: 2, field: 'altitude_min_m', old_value: null, new_value: '2100' },
       { account_id: 2, field: 'altitude_max_m', old_value: null, new_value: '2100' },
     ]);
+    db.close();
+  });
+
+  test('moves an altitude range wholly past the old one, up or down', () => {
+    const db = seeded();
+    const edit = (min_m: number, max_m: number) =>
+      editCoffee(db, 1, 1, { ...sasaba(), altitude: { printed: null, min_m, max_m } });
+    for (const [min, max] of [
+      [1800, 2000],
+      [2100, 2200],
+      [1500, 1600],
+    ] as const) {
+      expect(edit(min, max)).toEqual({ status: 'saved', changed: ['altitude_min_m', 'altitude_max_m'] });
+      expect(db.prepare('SELECT altitude_min_m AS min, altitude_max_m AS max FROM coffee WHERE id = 1').get()).toEqual({
+        min,
+        max,
+      });
+    }
     db.close();
   });
 
@@ -164,11 +182,33 @@ describe('useMine', () => {
     const db = seeded();
     addBag(db, 2, structuredClone(fixture.bags[0]));
 
-    expect(useMine(db, 2, 1, 'region', 'Sidama')).toMatchObject({ status: 'saved', changed: ['region'] });
-    expect(useMine(db, 2, 1, 'altitude_min_m', '1900')).toMatchObject({ status: 'invalid' });
-    expect(useMine(db, 2, 1, 'tasting_notes', '["Peach"]')).toMatchObject({ status: 'saved' });
-    expect(useMine(db, 2, 1, 'decaf', 'true')).toMatchObject({ status: 'saved', changed: ['decaf'] });
+    expect(useMine(db, 2, 1, [{ field: 'region', yours: 'Sidama' }])).toMatchObject({
+      status: 'saved',
+      changed: ['region'],
+    });
+    expect(useMine(db, 2, 1, [{ field: 'altitude_min_m', yours: '1900' }])).toMatchObject({ status: 'invalid' });
+    expect(useMine(db, 2, 1, [{ field: 'tasting_notes', yours: '["Peach"]' }])).toMatchObject({ status: 'saved' });
+    expect(useMine(db, 2, 1, [{ field: 'decaf', yours: 'true' }])).toMatchObject({
+      status: 'saved',
+      changed: ['decaf'],
+    });
     expect(db.prepare('SELECT region, decaf FROM coffee WHERE id = 1').get()).toEqual({ region: 'Sidama', decaf: 1 });
+    db.close();
+  });
+
+  test('applies both altitude bounds together, where either one alone would cross the other', () => {
+    const db = seeded();
+    addBag(db, 2, structuredClone(fixture.bags[0]));
+    const altitude = () =>
+      db.prepare('SELECT altitude_min_m AS min, altitude_max_m AS max FROM coffee WHERE id = 1').get();
+    db.exec('UPDATE coffee SET altitude_min_m = 1800, altitude_max_m = 2000 WHERE id = 1');
+    const min = { field: 'altitude_min_m', yours: '2100' };
+    const max = { field: 'altitude_max_m', yours: '2200' };
+
+    expect(useMine(db, 2, 1, [min])).toMatchObject({ status: 'invalid' });
+    expect(altitude()).toEqual({ min: 1800, max: 2000 });
+    expect(useMine(db, 2, 1, [min, max])).toEqual({ status: 'saved', changed: ['altitude_min_m', 'altitude_max_m'] });
+    expect(altitude()).toEqual({ min: 2100, max: 2200 });
     db.close();
   });
 
@@ -179,16 +219,45 @@ describe('useMine', () => {
     addBag(db, 2, secret);
 
     for (const value of ['1650', '99999', 'Valid region']) {
-      expect(useMine(db, 1, 6, 'altitude_min_m', value)).toEqual({ status: 'not_found' });
-      expect(useMine(db, 1, 999, 'altitude_min_m', value)).toEqual({ status: 'not_found' });
+      expect(useMine(db, 1, 6, [{ field: 'altitude_min_m', yours: value }])).toEqual({ status: 'not_found' });
+      expect(useMine(db, 1, 999, [{ field: 'altitude_min_m', yours: value }])).toEqual({ status: 'not_found' });
     }
-    expect(useMine(db, 2, 1, 'altitude_min_m', '99999')).toEqual({ status: 'not_allowed' });
+    expect(useMine(db, 2, 1, [{ field: 'altitude_min_m', yours: '99999' }])).toEqual({ status: 'not_allowed' });
     db.close();
   });
 
   test('refuses a field that is not a coffee fact', () => {
     const db = seeded();
-    expect(() => useMine(db, 1, 1, 'owner_account_id', '2')).toThrow(/not a coffee fact/);
+    expect(() => useMine(db, 1, 1, [{ field: 'owner_account_id', yours: '2' }])).toThrow(/not a coffee fact/);
+    db.close();
+  });
+});
+
+describe('stillDiffering', () => {
+  test('gives the pasted values that differ from the coffee as it is now, with its values', () => {
+    const db = seeded();
+    addBag(db, 2, structuredClone(fixture.bags[0]));
+    const pasted = [
+      { bagId: 6, field: 'region', yours: 'Sidama' },
+      { bagId: 6, field: 'decaf', yours: 'true' },
+      { bagId: 6, field: 'tasting_notes', yours: '["Peach"]' },
+      { bagId: 6, field: 'country', yours: 'Ethiopia' },
+    ];
+    useMine(db, 2, 1, [{ field: 'region', yours: 'Sidama' }]);
+
+    expect(stillDiffering(db, 2, pasted)).toEqual([
+      { bagId: 6, field: 'decaf', pool: 'false', yours: 'true' },
+      { bagId: 6, field: 'tasting_notes', pool: '["Pineapple","Bergamot","Peach"]', yours: '["Peach"]' },
+    ]);
+    db.close();
+  });
+
+  test("says nothing about another account's bag", () => {
+    const db = seeded();
+    const secret = structuredClone(fixture.bags[0]);
+    secret.personal = { private: true };
+    addBag(db, 2, secret);
+    expect(stillDiffering(db, 1, [{ bagId: 6, field: 'region', yours: 'Guess' }])).toEqual([]);
     db.close();
   });
 });
