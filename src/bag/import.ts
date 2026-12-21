@@ -10,7 +10,7 @@ import {
   parseBagsJson,
 } from '../contract/bag-json.js';
 import { roasterNameKey } from '../roaster/name-key.js';
-import { findRoasters, type Roaster, suggestRoasters } from '../roaster/registry.js';
+import { findRoasters, type Roaster, roasterSuggester, type SuggestRoasters } from '../roaster/registry.js';
 
 type RoasterRef = ContractBag['roaster'];
 
@@ -96,8 +96,9 @@ export function saveDocument(
 ): ImportResult {
   const resolved: { roaster: Roaster; confirmed: boolean }[] = [];
   const questions: RoasterQuestion[] = [];
+  const suggest = roasterSuggester(db);
   document.bags.forEach((bag, index) => {
-    const answer = resolveRoaster(db, bag.roaster, choices.roasters?.[index]);
+    const answer = resolveRoaster(db, bag.roaster, choices.roasters?.[index], suggest);
     if ('roaster' in answer) resolved.push(answer);
     else questions.push({ index, entered: bag.roaster.name, ...answer });
   });
@@ -114,7 +115,7 @@ export function saveDocument(
   });
   if (coffeeQuestions.length > 0) return { status: 'needs_coffee', bags: coffeeQuestions };
 
-  const notes = resolveRoasterNotes(db, document.roaster_notes ?? []);
+  const notes = resolveRoasterNotes(db, document.roaster_notes ?? [], suggest);
   if ('errors' in notes) return { status: 'invalid', errors: notes.errors };
 
   const save = new Saver(db, accountId, source);
@@ -191,8 +192,9 @@ export function resolveRoaster(
   db: DatabaseSync,
   ref: RoasterRef,
   choice: number | undefined,
+  suggest: SuggestRoasters = roasterSuggester(db),
 ): { roaster: Roaster; confirmed: boolean } | Omit<RoasterQuestion, 'index' | 'entered'> {
-  const question = askRoaster(db, ref);
+  const question = askRoaster(db, ref, suggest);
   if ('roaster' in question || choice === undefined) return question;
 
   // Aliases are shared by every account, so a choice must be one the question offered: anything else could point a
@@ -206,6 +208,7 @@ export function resolveRoaster(
 function askRoaster(
   db: DatabaseSync,
   ref: RoasterRef,
+  suggest: SuggestRoasters,
 ): { roaster: Roaster; confirmed: false } | Omit<RoasterQuestion, 'index' | 'entered'> {
   if (ref.slug != null) {
     const bySlug = db.prepare('SELECT id, name, slug, source FROM roaster WHERE slug = ?').get(ref.slug);
@@ -214,18 +217,19 @@ function askRoaster(
   const matches = findRoasters(db, ref.name);
   if (matches.length === 1) return { roaster: matches[0] as Roaster, confirmed: false };
   if (matches.length > 1) return { reason: 'ambiguous', candidates: matches };
-  return { reason: 'unknown', candidates: suggestRoasters(db, ref.name) };
+  return { reason: 'unknown', candidates: suggest(ref.name) };
 }
 
 function resolveRoasterNotes(
   db: DatabaseSync,
   notes: NonNullable<BagsDocument['roaster_notes']>,
+  suggest: SuggestRoasters,
 ): { resolved: { roasterId: number; note: string }[] } | { errors: ContractError[] } {
   const errors: ContractError[] = [];
   const resolved: { roasterId: number; note: string }[] = [];
   const seen = new Map<number, number>();
   notes.forEach((entry, index) => {
-    const answer = resolveRoaster(db, entry.roaster, undefined);
+    const answer = resolveRoaster(db, entry.roaster, undefined, suggest);
     const path = `roaster_notes[${index}]`;
     if (!('roaster' in answer)) {
       errors.push({ path, message: `The roaster ${entry.roaster.name} doesn't resolve to one registered roaster` });

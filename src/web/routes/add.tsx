@@ -1,4 +1,4 @@
-import { type Context, Hono } from 'hono';
+import { type Context, Hono, type Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { BagPreview, CoffeeChoice, CoffeeQuestion, Difference, RoasterQuestion } from '../../bag/import.js';
 import { importBags } from '../../bag/import.js';
@@ -73,9 +73,10 @@ addRoutes.post('/coffees/:id/use-mine', async (c) => {
   return c.redirect(bagId > 0 ? `/bags/${bagId}` : '/', 303);
 });
 
-// An export can be up to 20 MB, more than the app's 1 MB for other forms.
+// An export can be up to 20 MB, more than the app's 1 MB for other forms, so the sign-in is checked before the body.
 addRoutes.post(
   '/import',
+  signedInOnly,
   bodyLimit({
     maxSize: 21 * 1024 * 1024,
     onError: (c) => c.text('That file is larger than an export can be (20 MB).', 413),
@@ -125,6 +126,12 @@ addRoutes.post(
     );
   },
 );
+
+async function signedInOnly(c: Context<Env>, next: Next) {
+  const accountId = requireAccount(c);
+  if (accountId instanceof Response) return accountId;
+  await next();
+}
 
 /** Reads `roaster_<index>`, `coffee_<index>` and `private` from a posted form. */
 export function readAnswers(body: Record<string, unknown>): Answers {

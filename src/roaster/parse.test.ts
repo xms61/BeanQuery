@@ -57,6 +57,11 @@ describe('parseRoasterList', () => {
     expect(parseRoasterList(html)).toEqual([{ slug: 'sey', name: 'Sey', otherNames: [] }]);
   });
 
+  test('takes the roaster link when a tag carries another href before it', () => {
+    const html = '<a href="/roasters" class="x" href="/roaster/sey">Sey</a>';
+    expect(parseRoasterList(html)).toEqual([{ slug: 'sey', name: 'Sey', otherNames: [] }]);
+  });
+
   test('ignores links to roaster pages on other sites', () => {
     const html = `<a href="https://elsewhere.example/roaster/fake">Fake</a>${listItem('sey', 'Sey')}`;
     expect(parseRoasterList(html).map((roaster) => roaster.slug)).toEqual(['sey']);
@@ -76,6 +81,27 @@ describe('parseRoasterList', () => {
       expect(() => parseRoasterList(html)).toThrow(/no roaster links/i);
       expect([unit, performance.now() - started < 500]).toEqual([unit, true]);
     }
+  });
+
+  test('stays fast on a hostile upload with one tag full of links that never closes', () => {
+    const html = `<a ${'href="/roaster/x" '.repeat(60_000)}`;
+    const started = performance.now();
+    expect(() => parseRoasterList(html)).toThrow(/no roaster links/i);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test('stays fast on a hostile upload that links one slug under many names', () => {
+    const html = Array.from({ length: 50_000 }, (_, i) => link('x', `x${i}`)).join('');
+    const started = performance.now();
+    expect(parseRoasterList(html)[0]?.otherNames).toHaveLength(49_999);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  test('stays fast on a hostile upload whose link texts are full of tags that never close', () => {
+    const html = `${`<a href="/roaster/x">${'<'.repeat(990)}</a>`.repeat(2000)}${listItem('sey', 'Sey')}`;
+    const started = performance.now();
+    expect(parseRoasterList(html)).toContainEqual({ slug: 'sey', name: 'Sey', otherNames: [] });
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   test('refuses a page with no roaster links, so a changed or challenge page never looks like an empty list', () => {

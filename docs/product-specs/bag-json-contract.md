@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-10-12
+last-verified: 2026-12-21
 ---
 
 # Bag JSON contract, `beanquery.bags/v1`
@@ -119,7 +119,7 @@ The format BeanQuery imports and exports bags in. A user pastes it from an LLM c
 Dates are `YYYY-MM-DD`.
 
 ## Import rules
-- **Strict validation.** A payload with an unknown field, a wrong type or a value out of range is rejected as a whole. Each error names the field by its path (`bags[0].plan.peak.to`) and says what is allowed.
+- **Strict validation.** A payload with an unknown field, a wrong type or a value out of range is rejected as a whole. Each error names the field by its path (`bags[0].plan.peak.to`) and says what is allowed. The first 100 errors are listed, with the total when there are more.
 - **Limits.**
 
   | Limit | Pasted JSON | Export file, through Import |
@@ -127,7 +127,7 @@ Dates are `YYYY-MM-DD`.
   | Size | 256 KB | 20 MB |
   | Bags | 50 | 5,000 |
 
-  - Every text value is at most 500 characters. `varieties` and `tasting_notes` have at most 20 items, and `roaster_notes` and `grinders` at most 500 entries.
+  - Every text value is at most 500 characters. `varieties` and `tasting_notes` have at most 20 items, and `roaster_notes` and `grinders` at most 500 entries. When `bags`, `roaster_notes` or `grinders` is over its limit, that is the only error reported, and the entries are not checked.
   - Manual entry and edits enforce the same text and list limits, so every export imports back.
 - **Untrusted input.** Every text value is stored as plain text and escaped wherever it is shown.
 - **Save as one.** Bags are saved in one transaction after the user reviews them. A bag whose roaster does not resolve stops the save until it does.

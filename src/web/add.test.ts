@@ -201,6 +201,26 @@ describe('the import’s own body limit', () => {
     const paste = await request('/add/check', { form: { json: 'x'.repeat(1024 * 1024) }, cookie: me.cookie });
     expect(paste.status).toBe(413);
   });
+
+  test('sends a visitor who isn’t signed in to the sign-in page without reading the body', async () => {
+    const { app } = setup();
+    let read = false;
+    const body = new ReadableStream(
+      {
+        pull(controller) {
+          read = true;
+          controller.close();
+        },
+      },
+      // Nothing is pulled ahead, so a pull means the app read the body.
+      { highWaterMark: 0 },
+    );
+    const init = { method: 'POST', body, duplex: 'half', headers: { Origin: 'http://localhost' } };
+    const response = await app.request('/import', init as RequestInit);
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe('/sign-in');
+    expect(read).toBe(false);
+  });
 });
 
 describe('answers carried between steps', () => {

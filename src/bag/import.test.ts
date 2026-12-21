@@ -405,6 +405,24 @@ describe('importBags', () => {
       db.close();
     });
 
+    test('stays fast when an export names hundreds of unknown roasters', () => {
+      const db = seeded();
+      const listed = Array.from({ length: 9000 }, (_, i) => ({ slug: `nord-${i}`, name: `Nord ${i}`, otherNames: [] }));
+      importRoasters(db, listed);
+      const doc = document();
+      doc.bags = Array.from({ length: 500 }, (_, i) => ({ ...doc.bags[0], roaster: { name: `Nord ${i} Lab` } }));
+      doc.roaster_notes = [];
+
+      const started = performance.now();
+      const result = importBags(db, 1, JSON.stringify(doc), { limits: exportLimits });
+      expect(performance.now() - started).toBeLessThan(1000);
+      expect(result).toMatchObject({ status: 'needs_roaster' });
+      const { bags } = result as { bags: { candidates: { slug: string }[] }[] };
+      expect(bags).toHaveLength(500);
+      expect(bags[7]?.candidates.map((roaster) => roaster.slug)).toEqual(['nord-kaffe', 'nord-7']);
+      db.close();
+    });
+
     test('an export file can hold more bags than a paste', () => {
       const db = seeded();
       const doc = document();

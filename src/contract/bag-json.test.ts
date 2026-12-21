@@ -186,6 +186,27 @@ describe('parseBagsJson', () => {
     expect(errorsOf(document, exportLimits)).toEqual([]);
   });
 
+  test.each([
+    ['bags', 51, /50 bags/],
+    ['roaster_notes', 501, /500 roaster notes/],
+    ['grinders', 501, /500 grinders/],
+  ])('a list of %s over its limit is one error, and its entries are not checked', (list, length, message) => {
+    const document = { ...example(), [list]: Array.from({ length }, () => 0) };
+    expect(errorsOf(document)).toEqual([{ path: list, message: expect.stringMatching(message) }]);
+  });
+
+  test('lists the first 100 errors, and says how many there are', () => {
+    const document = example();
+    document.bags = Array.from({ length: 101 }, () => ({ ...firstBag(example()), lot: 1 }));
+
+    const errors = errorsOf(document, exportLimits);
+    expect(errors).toHaveLength(101);
+    expect(errors[99]?.path).toBe('bags[99].lot');
+    expect(errors[100]).toEqual({ path: '', message: expect.stringMatching(/first 100 of 101 errors/) });
+    document.bags.pop();
+    expect(errorsOf(document, exportLimits)).toHaveLength(100);
+  });
+
   test('a paste is at most 256 KB, checked before parsing', () => {
     const text = `${specExample}${' '.repeat(256 * 1024)}`;
     expect(parseBagsJson(text, pasteLimits)).toEqual({
