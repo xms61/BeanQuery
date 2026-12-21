@@ -3,7 +3,7 @@ import { createAdmin } from '../account/bootstrap.js';
 import { importBags } from '../bag/import.js';
 import { pasteLimits } from '../contract/bag-json.js';
 import { coffeeToForm } from './bag-form.js';
-import { fixture, redeemed, sessionCookie, setup } from './test-support.js';
+import { fixture, formValues, redeemed, sessionCookie, setup } from './test-support.js';
 
 type Db = ReturnType<typeof setup>['db'];
 const count = (db: Db, sql: string) => Number(db.prepare(sql).get()?.n);
@@ -150,6 +150,24 @@ describe('pool coffees in the admin', () => {
     const undone = await request(`/admin/edits/${editId}/undo`, { form: { coffee: '1' }, cookie: adminCookie });
     expect([undone.status, undone.headers.get('location')]).toEqual([303, '/admin/coffees/1']);
     expect(db.prepare('SELECT region FROM coffee WHERE id = 1').get()).toEqual({ region: 'Guji' });
+  });
+
+  test('write only the facts the admin changed, and keep a variety that has a comma', async () => {
+    const { db, request, adminCookie } = await withAdmin();
+    db.exec("UPDATE coffee_variety SET name = 'Heirloom, mixed' WHERE coffee_id = 1");
+    const page = await (await request('/admin/coffees/1', { cookie: adminCookie })).text();
+    db.exec("UPDATE coffee SET region = 'Guji, Uraga' WHERE id = 1");
+
+    const form = { ...formValues(page), 'coffee.farm': 'Sasaba Station' };
+    expect((await request('/admin/coffees/1', { form, cookie: adminCookie })).status).toBe(303);
+    expect(db.prepare('SELECT region, farm FROM coffee WHERE id = 1').get()).toEqual({
+      region: 'Guji, Uraga',
+      farm: 'Sasaba Station',
+    });
+    expect(db.prepare('SELECT name FROM coffee_variety WHERE coffee_id = 1').all()).toEqual([
+      { name: 'Heirloom, mixed' },
+    ]);
+    expect(db.prepare('SELECT field FROM coffee_edit').all()).toEqual([{ field: 'farm' }]);
   });
 
   test('refuse a rename onto another pool coffee, and name the field of a bad fact', async () => {

@@ -5,7 +5,20 @@ import { addBag, type BagEditResult, rateBag, saveBagEdit } from '../../bag/mana
 import { type RepasteResult, repasteBag } from '../../bag/repaste.js';
 import { readCoffee } from '../../coffee/edit.js';
 import { searchPool, startingPoint } from '../../coffee/search.js';
-import { BagFormFields, bagToForm, FormErrors, type FormValues, formToBag, formToEdit, readForm } from '../bag-form.js';
+import {
+  BagFormFields,
+  bagToForm,
+  changedFacts,
+  coffeeToForm,
+  FormErrors,
+  type FormValues,
+  formToBag,
+  formToEdit,
+  readForm,
+  readShown,
+  ShownFacts,
+  VerdictFields,
+} from '../bag-form.js';
 import { AddTabs, LiveRegion } from '../components.js';
 import { type Env, requireAccount, todayFor } from '../context.js';
 import { origin, processLabel } from '../format.js';
@@ -138,23 +151,27 @@ editRoutes.get('/bags/:id/edit', (c) => {
   if (accountId instanceof Response) return accountId;
   const detail = bagDetail(c.var.config.db, accountId, bagIdOf(c), todayFor(c, accountId));
   if (detail === undefined) return c.notFound();
-  return c.html(<EditPage c={c} detail={detail} values={bagToForm(detail.bag)} />);
+  const shown = coffeeToForm(detail.bag.coffee);
+  return c.html(<EditPage c={c} detail={detail} values={bagToForm(detail.bag)} shown={shown} />);
 });
 
 editRoutes.post('/bags/:id/edit', async (c) => {
   const accountId = requireAccount(c);
   if (accountId instanceof Response) return accountId;
   const bagId = bagIdOf(c);
+  const body = await c.req.parseBody();
+  // Read after the wait for the body, so the facts to keep are the ones the save replaces.
   const detail = bagDetail(c.var.config.db, accountId, bagId, todayFor(c, accountId));
   if (detail === undefined) return c.notFound();
-  const body = await c.req.parseBody();
   const values = readForm(body);
+  const shown = readShown(body) ?? coffeeToForm(detail.bag.coffee);
+  const edit = { ...formToEdit(values), coffee: changedFacts(values, shown, detail.bag.coffee) };
   const moveTo = positive(body.move_to);
-  const result = saveBagEdit(c.var.config.db, accountId, bagId, formToEdit(values), moveTo > 0 ? { moveTo } : {});
+  const result = saveBagEdit(c.var.config.db, accountId, bagId, edit, moveTo > 0 ? { moveTo } : {});
   if (result.status === 'saved') return c.redirect(`/bags/${bagId}`, 303);
   if (result.status === 'not_found') return c.notFound();
   return c.html(
-    <EditPage c={c} detail={detail} values={values} result={result} />,
+    <EditPage c={c} detail={detail} values={values} shown={shown} result={result} />,
     result.status === 'invalid' ? 400 : 409,
   );
 });
@@ -204,7 +221,8 @@ editRoutes.post('/bags/:id/verdict', async (c) => {
   const accountId = requireAccount(c);
   if (accountId instanceof Response) return accountId;
   const bagId = bagIdOf(c);
-  const { personal } = formToBag(readForm(await c.req.parseBody())) as { personal: Record<string, unknown> };
+  const values = readForm(await c.req.parseBody());
+  const { personal } = formToBag(values) as { personal: Record<string, unknown> };
   const result = rateBag(c.var.config.db, accountId, bagId, {
     rating: personal.rating,
     rebuy: personal.rebuy,
@@ -215,10 +233,18 @@ editRoutes.post('/bags/:id/verdict', async (c) => {
   return c.html(
     <AppPage title="Your rating" section="library" admin={c.var.admin}>
       <h1>Your rating</h1>
-      <FormErrors errors={result.errors} />
-      <a class="button secondary" href={`/bags/${bagId}#rating`}>
-        Back to the bag
-      </a>
+      <form method="post" action={`/bags/${bagId}/verdict`} class="card verdict">
+        <FormErrors errors={result.errors} />
+        <VerdictFields values={values} />
+        <div class="actions">
+          <button class="button" type="submit">
+            Save rating and notes
+          </button>
+          <a class="button quiet" href={`/bags/${bagId}#rating`}>
+            Cancel
+          </a>
+        </div>
+      </form>
     </AppPage>,
     400,
   );
@@ -317,6 +343,8 @@ function EditPage(props: {
   c: Context<Env>;
   detail: Detail;
   values: FormValues;
+  /** The coffee's facts as the form first showed them, so saving writes only the ones the user changed. */
+  shown: FormValues;
   result?: Exclude<BagEditResult, { status: 'saved' } | { status: 'not_found' }>;
 }) {
   const { detail, result } = props;
@@ -366,6 +394,7 @@ function EditPage(props: {
             </p>
           </div>
         )}
+        <ShownFacts shown={props.shown} />
         <BagFormFields values={props.values} withRoaster={false} inPool={detail.inPool} />
         <div class="actions">
           <button class="button" type="submit">

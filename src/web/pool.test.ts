@@ -83,6 +83,12 @@ describe('the roasters', () => {
       (await request(`/roasters/${nord}/note`, { form: { note: 'x'.repeat(501) }, cookie: me.cookie })).status,
     ).toBe(400);
     expect((await request('/roasters/99999', { cookie: me.cookie })).status).toBe(404);
+    // 500 characters as typed: a browser posts each line break as two.
+    const lines = `${'x'.repeat(249)}\r\n${'y'.repeat(250)}`;
+    expect((await request(`/roasters/${nord}/note`, { form: { note: lines }, cookie: me.cookie })).status).toBe(303);
+    expect(db.prepare('SELECT note FROM roaster_note WHERE account_id = ?').get(me.accountId)).toEqual({
+      note: lines.replace('\r\n', '\n'),
+    });
     const long = { note: 'x'.repeat(501) };
     expect((await request('/roasters/99999/note', { form: long, cookie: me.cookie })).status).toBe(404);
   });
