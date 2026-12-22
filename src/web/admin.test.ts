@@ -152,6 +152,29 @@ describe('pool coffees in the admin', () => {
     expect(db.prepare('SELECT region FROM coffee WHERE id = 1').get()).toEqual({ region: 'Guji' });
   });
 
+  test('say to undo the other end first when an altitude range moved past the old one', async () => {
+    const { db, request, adminCookie } = await withAdmin();
+    db.exec('UPDATE coffee SET altitude_min_m = 1000, altitude_max_m = 1200 WHERE id = 1');
+    const page = await (await request('/admin/coffees/1', { cookie: adminCookie })).text();
+    const form = { ...formValues(page.slice(page.indexOf('action="/admin/coffees/1"'))) };
+    const moved = { ...form, 'coffee.altitude.min_m': '1900', 'coffee.altitude.max_m': '2100' };
+    expect((await request('/admin/coffees/1', { form: moved, cookie: adminCookie })).status).toBe(303);
+    const undo = async (field: string) => {
+      const editId = db.prepare('SELECT max(id) AS id FROM coffee_edit WHERE field = ?').get(field)?.id;
+      return request(`/admin/edits/${editId}/undo`, { form: { coffee: '1' }, cookie: adminCookie });
+    };
+
+    const refused = await undo('altitude_max_m');
+    expect(refused.status).toBe(409);
+    expect(await refused.text()).toContain('Undo the edit of the other end first');
+    expect((await undo('altitude_min_m')).status).toBe(303);
+    expect((await undo('altitude_max_m')).status).toBe(303);
+    expect(db.prepare('SELECT altitude_min_m AS min, altitude_max_m AS max FROM coffee WHERE id = 1').get()).toEqual({
+      min: 1000,
+      max: 1200,
+    });
+  });
+
   test('write only the facts the admin changed, and keep a variety that has a comma', async () => {
     const { db, request, adminCookie } = await withAdmin();
     db.exec("UPDATE coffee_variety SET name = 'Heirloom, mixed' WHERE coffee_id = 1");

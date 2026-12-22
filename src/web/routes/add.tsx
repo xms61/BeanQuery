@@ -110,13 +110,13 @@ addRoutes.post('/use-mine', async (c) => {
   );
 });
 
-// An export can be up to 20 MB, more than the app's 1 MB for other forms, so the sign-in is checked before the body.
+// An export can be up to 4 MB, more than the app's 1 MB for other forms, so the sign-in is checked before the body.
 addRoutes.post(
   '/import',
   signedInOnly,
   bodyLimit({
-    maxSize: 21 * 1024 * 1024,
-    onError: (c) => c.text('That file is larger than an export can be (20 MB).', 413),
+    maxSize: 5 * 1024 * 1024,
+    onError: (c) => c.text('That file is larger than an export can be (4 MB).', 413),
   }),
   async (c) => {
     const accountId = requireAccount(c);
@@ -146,9 +146,11 @@ addRoutes.post(
         <h1>Import an export</h1>
         {/* Multipart, so the export goes back at its own size; URL-encoding could triple it past the limit. */}
         <form method="post" action="/import" enctype="multipart/form-data" class="card">
-          <textarea name="json" hidden>
-            {json}
-          </textarea>
+          {result.status !== 'invalid' && (
+            <textarea name="json" hidden>
+              {json}
+            </textarea>
+          )}
           <Outcome result={result} answers={answers} />
           {result.status !== 'invalid' && (
             <button class="button" type="submit">
@@ -198,11 +200,12 @@ export function readAnswers(body: Record<string, unknown>): Answers {
 function readDifferences(body: Record<string, unknown>): (PastedFact & { bagId: number })[] {
   const text = (name: string) => (typeof body[name] === 'string' ? body[name].replace(/\r\n?/g, '\n') : undefined);
   const listed: (PastedFact & { bagId: number })[] = [];
-  for (let n = 0; ; n++) {
+  for (let n = 0; n < maxListed; n++) {
     const field = text(`field_${n}`);
-    if (field === undefined) return listed;
+    if (field === undefined) break;
     listed.push({ bagId: positive(text(`bag_${n}`)), field, yours: text(`yours_${n}`) ?? null });
   }
+  return listed;
 }
 
 /** What identifies the pasted document: its content, not its spacing or line endings, which a browser changes. */
@@ -569,10 +572,19 @@ function shown(value: string | null): string {
 
 const altitudeBounds = ['altitude_min_m', 'altitude_max_m'];
 
+/** The most facts a "Use mine" page lists and takes back. One can be 10 KB of notes, which the page writes out thrice. */
+const maxListed = 100;
+
+/** Whether two differences side by side are the two altitude bounds of one bag. */
+const isPair = (min: Difference | undefined, max: Difference | undefined) =>
+  min?.index === max?.index && min?.field === 'altitude_min_m' && max?.field === 'altitude_max_m';
+
+/** How many rows `rowsOf` makes, without making them. */
+const countRows = (differences: Difference[]) =>
+  differences.filter((difference, at) => !isPair(differences[at - 1], difference)).length;
+
 /** The differences as the rows to show, a bag's two altitude bounds as one: `at` is a row's place in the whole list. */
 function rowsOf(differences: Difference[]): { at: number; label: string; pool: string; yours: string }[] {
-  const isPair = (min: Difference | undefined, max: Difference | undefined) =>
-    min?.index === max?.index && min?.field === 'altitude_min_m' && max?.field === 'altitude_max_m';
   return differences.flatMap((difference, at) => {
     const { field, pool, yours } = difference;
     // The bounds are compared one after the other, so a pair is always side by side.
@@ -591,7 +603,7 @@ const factsDiffer = (rows: number) => `${rows === 1 ? '1 fact differs' : `${rows
 function DifferencesNote(props: { differences: Difference[] }) {
   return (
     <div class="callout">
-      <strong>{factsDiffer(rowsOf(props.differences).length)}</strong>
+      <strong>{factsDiffer(countRows(props.differences))}</strong>
       <p class="muted small">
         The pool keeps its values. After saving, you can use yours instead, which changes it for every account.
       </p>
@@ -599,17 +611,23 @@ function DifferencesNote(props: { differences: Difference[] }) {
   );
 }
 
-/** The facts that differ, each with a "Use mine" button. The one form carries them all, so using one can list the rest. */
+/** The facts that differ, each with a "Use mine" button. The one form carries all it lists, so using one can list the rest. */
 export function Differences(props: { bagIds: number[]; differences: Difference[] }) {
-  const rows = rowsOf(props.differences);
+  const { differences } = props;
+  const splitsPair = isPair(differences[maxListed - 1], differences[maxListed]);
+  const listed = differences.slice(0, splitsPair ? maxListed - 1 : maxListed);
+  const rows = rowsOf(listed);
   return (
     <form method="post" action="/use-mine" class="card">
-      <h2>{factsDiffer(rows.length)}</h2>
+      <h2>{factsDiffer(countRows(differences))}</h2>
       <p class="muted small">
         The pool keeps its values. Use yours to change it for every account; the change is logged. Gaps in the pool were
         filled from your paste.
       </p>
-      {props.differences.map(({ index, field, yours }, n) => (
+      {listed.length < differences.length && (
+        <p class="muted small">Only the first {rows.length} are listed. Change the others on each bag's edit page.</p>
+      )}
+      {listed.map(({ index, field, yours }, n) => (
         <>
           <input type="hidden" name={`bag_${n}`} value={String(props.bagIds[index] ?? 0)} />
           <input type="hidden" name={`field_${n}`} value={field} />

@@ -93,6 +93,23 @@ describe('pasting a bag', () => {
     expect(db.prepare('SELECT alias_key FROM roaster_alias').all()).toEqual([{ alias_key: 'nord kaffee' }]);
   });
 
+  test('an import that is refused is not sent back, and one over 4 MB is not read', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const upload = (content: string) => {
+      const multipart = new FormData();
+      multipart.set('file', new File([content], 'export.json'));
+      return request('/import', { multipart, cookie: me.cookie });
+    };
+    const refused = await upload('{"marker": "not an export"}');
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).not.toContain('not an export');
+    const large = await upload(' '.repeat(4 * 1024 * 1024 + 1));
+    expect([large.status, (await large.text()).includes('At most 4.0 MB')]).toEqual([400, true]);
+    const larger = await upload(' '.repeat(6 * 1024 * 1024));
+    expect([larger.status, await larger.text()]).toEqual([413, 'That file is larger than an export can be (4 MB).']);
+  });
+
   test('asks again, without failing, when an answer no longer fits the pasted JSON', async () => {
     const { db, request } = setup();
     const me = await redeemed(request, db);
@@ -177,6 +194,36 @@ describe('pasting a bag', () => {
     expect(html).toContain('Yours: Jaen');
     const last = await press(html, 'Region');
     expect([last.status, last.headers.get('location')]).toEqual([303, '/bags/4']);
+  });
+
+  test('"Use mine" lists the first 100 facts at most, never half an altitude range, and takes no more back', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const them = await redeemed(request, db);
+    addBag(db, them.accountId, structuredClone(fixture.bags[0]));
+    db.exec("UPDATE coffee SET farm = 'Shakiso', altitude_min_m = 1800, altitude_max_m = 2000 WHERE id = 1");
+    const document = structuredClone(fixture);
+    // Two facts, then three for each of 39 bags: the 100th and the 101st are the two ends of one range.
+    document.bags = Array.from({ length: 40 }, (_, index) => {
+      const bag = structuredClone(fixture.bags[0]);
+      bag.coffee.region = `Region ${index}`;
+      if (index === 0) bag.coffee.farm = 'Elsewhere';
+      else bag.coffee.altitude = { printed: null, min_m: 2100, max_m: 2200 };
+      return bag;
+    });
+    const html = await (
+      await request('/add/save', { form: { json: JSON.stringify(document) }, cookie: me.cookie })
+    ).text();
+    expect(html).toContain('80 facts differ from the pool coffee');
+    expect(html).toContain('Only the first 67 are listed');
+    expect(html.match(/name="field_\d+"/g)).toHaveLength(99);
+
+    const form: Record<string, string> = {};
+    for (let n = 0; n < 150; n++)
+      Object.assign(form, { [`bag_${n}`]: '2', [`field_${n}`]: 'region', [`yours_${n}`]: `R${n}` });
+    const used = await (await request('/use-mine', { form: { ...form, use: '0' }, cookie: me.cookie })).text();
+    expect(used.match(/name="field_\d+"/g)).toHaveLength(99);
+    expect((await request('/use-mine', { form: { ...form, use: '120' }, cookie: me.cookie })).status).toBe(404);
   });
 
   test('"Use mine" keeps the list when a value no longer fits the pool’s facts', async () => {

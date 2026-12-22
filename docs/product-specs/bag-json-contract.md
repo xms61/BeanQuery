@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-12-21
+last-verified: 2026-12-22
 ---
 
 # Bag JSON contract, `beanquery.bags/v1`
@@ -124,11 +124,11 @@ Dates are `YYYY-MM-DD`.
 
   | Limit | Pasted JSON | Export file, through Import |
   | :-- | :-- | :-- |
-  | Size | 256 KB | 20 MB |
+  | Size | 256 KB | 4 MB, about 2,000 bags |
   | Bags | 50 | 5,000 |
 
   - Every text value is at most 500 characters. `varieties` and `tasting_notes` have at most 20 items, and `roaster_notes` and `grinders` at most 500 entries. When `bags`, `roaster_notes` or `grinders` is over its limit, that is the only error reported, and the entries are not checked.
-  - Manual entry and edits enforce the same text and list limits, so every export imports back.
+  - Manual entry and edits enforce the same text and list limits, so every export up to the size limit imports back.
 - **Untrusted input.** Every text value is stored as plain text and escaped wherever it is shown.
 - **Save as one.** Bags are saved in one transaction after the user reviews them. A bag whose roaster does not resolve stops the save until it does.
 - **Pasting onto an existing bag** replaces the bag's own fields that the JSON carries. It keeps the `personal` fields and the `brew.water_alt` it leaves out; an explicit null clears them, and a null `brew.water` clears both waters.

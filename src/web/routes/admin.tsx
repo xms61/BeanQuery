@@ -216,7 +216,9 @@ adminRoutes.post('/admin/edits/:id/undo', async (c) => {
   const message =
     result.status === 'name_taken'
       ? 'Another pool coffee of this roaster has taken the old name since, so this rename stays.'
-      : 'The old value no longer fits the facts edited since, so this edit stays.';
+      : result.errors.some(({ path }) => path.includes('altitude'))
+        ? 'The old value no longer fits the other end of the altitude, so this edit stays. Undo the edit of the other end first.'
+        : 'The old value no longer fits the facts edited since, so this edit stays.';
   return coffeePage(c, coffeeId, { message }, 409) ?? c.notFound();
 });
 
