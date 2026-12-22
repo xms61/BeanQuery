@@ -127,8 +127,8 @@ Dates are `YYYY-MM-DD`.
   | Size | 256 KB | 4 MB, about 2,000 bags |
   | Bags | 50 | 5,000 |
 
-  - Every text value is at most 500 characters. `varieties` and `tasting_notes` have at most 20 items, and `roaster_notes` and `grinders` at most 500 entries. When `bags`, `roaster_notes` or `grinders` is over its limit, that is the only error reported, and the entries are not checked.
-  - Manual entry and edits enforce the same text and list limits, so every export up to the size limit imports back.
+  - Every text value is at most 500 characters, and a name also at most 1,500 once Unicode (NFKD) writes out its special characters. `varieties` and `tasting_notes` have at most 20 items, and `roaster_notes` and `grinders` at most 500 entries. When `bags`, `roaster_notes` or `grinders` is over its limit, that is the only error reported, and the entries are not checked.
+  - Manual entry and edits enforce the same text and list limits, so every export up to the size limit imports back, unless it has too many new beans to compare (see "Save as one").
 - **Untrusted input.** Every text value is stored as plain text and escaped wherever it is shown.
 - **Save as one.** Bags are saved in one transaction after the user reviews them. A bag whose roaster does not resolve stops the save until it does. So does a bean whose name is close to another coffee's, until the user picks one. The user is asked about 100 bags at a time, each with at most 50 coffees. A name of more than 30 words is close to none, and an import with too many new beans to compare (4 million pairs of a bean and a coffee) is refused.
 - **Pasting onto an existing bag** replaces the bag's own fields that the JSON carries. It keeps the `personal` fields and the `brew.water_alt` it leaves out; an explicit null clears them, and a null `brew.water` clears both waters.

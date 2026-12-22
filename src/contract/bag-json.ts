@@ -15,13 +15,20 @@ export const pasteLimits: ContractLimits = { maxBytes: 256 * 1024, maxBags: 50 }
 export const exportLimits: ContractLimits = { maxBytes: 4 * 1024 * 1024, maxBags: 5000 };
 
 const maxText = 500;
+const maxWrittenOut = 1500;
 const maxListItems = 20;
 const maxNotes = 500;
 const maxErrors = 100;
 const maxMessage = 300;
 
 const text = z.string().max(maxText, `At most ${maxText} characters`);
-const name = text.min(1, 'Must not be empty');
+// Names are matched in Unicode's written-out form (NFKD), so that form has a limit too.
+const name = text
+  .min(1, 'Must not be empty')
+  .refine(
+    (value) => value.length > maxText || value.normalize('NFKD').length <= maxWrittenOut,
+    `At most ${maxWrittenOut} characters once its special characters are written out`,
+  );
 const textList = z.array(text).max(maxListItems, `At most ${maxListItems} items`);
 const date = z.iso.date({ error: 'A real date as YYYY-MM-DD' });
 const wholeFrom0 = z.int().min(0);

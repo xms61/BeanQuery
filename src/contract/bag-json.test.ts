@@ -219,6 +219,22 @@ describe('parseBagsJson', () => {
     expect(errors[100]?.message).toBe(`These are the first 100 of ${1 + 5000 * inOneBag} errors`);
   });
 
+  test('a name may have at most 1,500 characters once Unicode writes them out', () => {
+    const named = (name: string) => {
+      const document = example();
+      document.bags = [{ ...firstBag(document), coffee: { ...(firstBag(document).coffee as object), name } }];
+      return errorsOf(document);
+    };
+    // A Korean syllable is written out as three letters, and U+FDFA as 18 characters.
+    expect(named('각'.repeat(500))).toEqual([]);
+    expect(named('\ufdfa'.repeat(83))).toEqual([]);
+    expect(named('\ufdfa'.repeat(84))).toEqual([
+      { path: 'bags[0].coffee.name', message: expect.stringMatching(/1500 characters once .* written out/) },
+    ]);
+    // Over the plain limit, that is the only error: the name isn't written out to measure it.
+    expect(named('\ufdfa'.repeat(501))).toEqual([{ path: 'bags[0].coffee.name', message: 'At most 500 characters' }]);
+  });
+
   test('cuts a long error message', () => {
     const document = example();
     for (let i = 0; i < 1000; i++) document[`unknown_${i}`] = 1;

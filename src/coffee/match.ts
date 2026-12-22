@@ -26,7 +26,8 @@ function wordsOf(key: string): KeyWords {
 /** Whether two names are close. `words` are the distinct words of `a`, to look those of `b` up in. */
 function isClose(a: KeyWords, words: Set<string>, b: KeyWords): boolean {
   const [shorter, longer] = a.key.length <= b.key.length ? [a, b] : [b, a];
-  if (a.key === b.key || shorter.count === 0 || shorter.count >= longer.distinct.length) return false;
+  // The same name on both sides ends here too: it has no more distinct words than words.
+  if (shorter.count === 0 || shorter.count >= longer.distinct.length) return false;
   let shared = 0;
   for (const word of b.distinct) if (words.has(word)) shared += 1;
   return shared === shorter.distinct.length;
