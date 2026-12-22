@@ -48,7 +48,7 @@ describe('repasteBag', () => {
       farm: 'Sasaba Station',
     });
 
-    useMine(db, 2, 1, 'region', 'Sidama');
+    useMine(db, 2, 1, [{ field: 'region', yours: 'Sidama' }]);
     expect(db.prepare('SELECT region FROM coffee WHERE id = 1').get()).toEqual({ region: 'Sidama' });
     db.close();
   });

@@ -10,6 +10,12 @@ function pasteOf(index: number, change: (bag: Record<string, unknown>) => void =
   return JSON.stringify(document);
 }
 
+/** The hidden fields of a page's form, as the browser would post them. */
+const hiddenFields = (html: string): Record<string, string> =>
+  Object.fromEntries(
+    [...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)"/g)].map((m) => [m[1] ?? '', m[2] ?? '']),
+  );
+
 const bagCount = (db: ReturnType<typeof setup>['db']) => Number(db.prepare('SELECT count(*) AS n FROM bag').get()?.n);
 
 describe('pasting a bag', () => {
@@ -95,20 +101,85 @@ describe('pasting a bag', () => {
     expect(html).toContain('1 fact differs from the pool coffee');
     expect(html).toContain('Pool: Guji');
     expect(html).toContain('Yours: Sidama');
-    const action = /action="(\/coffees\/\d+\/use-mine)"/.exec(html)?.[1] as string;
-    const bag = /name="bag" value="(\d+)"/.exec(html)?.[1] as string;
+    const form = hiddenFields(html);
+    expect(form).toEqual({ bag_0: '2', field_0: 'region', yours_0: 'Sidama' });
 
-    const used = await request(action, { form: { field: 'region', yours: 'Sidama', bag }, cookie: me.cookie });
-    expect([used.status, used.headers.get('location')]).toEqual([303, `/bags/${bag}`]);
+    const used = await request('/use-mine', { form: { ...form, use: '0' }, cookie: me.cookie });
+    expect([used.status, used.headers.get('location')]).toEqual([303, '/bags/2']);
     expect(db.prepare("SELECT region FROM coffee WHERE name = 'Ethiopia Sasaba'").get()).toEqual({ region: 'Sidama' });
 
     const stranger = await redeemed(request, db);
-    const refused = await request(action, {
-      form: { field: 'region', yours: 'Elsewhere', bag },
-      cookie: stranger.cookie,
+    const stolen = { ...form, yours_0: 'Elsewhere', use: '0' };
+    expect((await request('/use-mine', { form: stolen, cookie: stranger.cookie })).status).toBe(404);
+    for (const field of ['is_admin', 'constructor']) {
+      expect((await request('/use-mine', { form: { ...stolen, field_0: field }, cookie: me.cookie })).status).toBe(404);
+    }
+    expect((await request('/use-mine', { form: { ...form, use: '7' }, cookie: me.cookie })).status).toBe(404);
+    expect(db.prepare("SELECT region FROM coffee WHERE name = 'Ethiopia Sasaba'").get()).toEqual({ region: 'Sidama' });
+  });
+
+  test('"Use mine" comes back to the facts that still differ, and changes both altitude bounds at once', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const them = await redeemed(request, db);
+    for (const index of [0, 1]) addBag(db, them.accountId, structuredClone(fixture.bags[index]));
+    db.exec('UPDATE coffee SET altitude_min_m = 1800, altitude_max_m = 2000 WHERE id = 1');
+    const document = structuredClone(fixture);
+    document.bags = [document.bags[0], document.bags[1]];
+    document.bags[0].coffee.region = 'Sidama';
+    document.bags[0].coffee.process.printed = 'Natural\nslow-dried';
+    document.bags[0].coffee.altitude = { printed: null, min_m: 2100, max_m: 2200 };
+    document.bags[1].coffee.region = 'Jaen';
+
+    const press = async (html: string, fact: string) => {
+      const use = new RegExp(`<th>${fact}</th>.*?name="use" value="(\\d+)"`, 's').exec(html)?.[1] as string;
+      return request('/use-mine', { form: { ...hiddenFields(html), use }, cookie: me.cookie });
+    };
+    const saved = await request('/add/save', { form: { json: JSON.stringify(document) }, cookie: me.cookie });
+    let html = await saved.text();
+    expect(html).toContain('4 facts differ from the pool coffee');
+    expect(html).toContain('Pool: 1800 to 2000 m');
+    expect(html).toContain('Yours: 2100 to 2200 m');
+
+    html = await (await press(html, 'Altitude range')).text();
+    expect(html).toContain('3 facts differ from the pool coffee');
+    expect(html).not.toContain('Altitude range</th>');
+    expect(db.prepare('SELECT altitude_min_m AS min, altitude_max_m AS max FROM coffee WHERE id = 1').get()).toEqual({
+      min: 2100,
+      max: 2200,
     });
-    expect(refused.status).toBe(404);
-    expect((await request(action, { form: { field: 'is_admin', yours: '1' }, cookie: me.cookie })).status).toBe(404);
+
+    // A browser posts a line break as CRLF; the pool keeps the line break that was pasted.
+    html = html.replaceAll('Natural\nslow-dried', 'Natural\r\nslow-dried');
+    html = await (await press(html, 'Process, as printed')).text();
+    expect(db.prepare('SELECT process_printed AS p FROM coffee WHERE id = 1').get()).toEqual({
+      p: 'Natural\nslow-dried',
+    });
+
+    // Someone else changed the region to the same value meanwhile, so only the other bag's fact is left.
+    db.exec("UPDATE coffee SET region = 'Sidama' WHERE id = 1");
+    html = await (await press(html, 'Region')).text();
+    expect(html).toContain('1 fact differs from the pool coffee');
+    expect(html).toContain('Yours: Jaen');
+    const last = await press(html, 'Region');
+    expect([last.status, last.headers.get('location')]).toEqual([303, '/bags/4']);
+  });
+
+  test('"Use mine" keeps the list when a value no longer fits the pool’s facts', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    addBag(db, me.accountId, structuredClone(fixture.bags[0]));
+    db.exec('UPDATE coffee SET altitude_min_m = 2300, altitude_max_m = 2400 WHERE id = 1');
+    const form = {
+      ...{ bag_0: '1', field_0: 'altitude_max_m', yours_0: '2200' },
+      ...{ bag_1: '1', field_1: 'region', yours_1: 'Sidama' },
+    };
+    const refused = await request('/use-mine', { form: { ...form, use: '0' }, cookie: me.cookie });
+    expect(refused.status).toBe(409);
+    const html = await refused.text();
+    expect(html).toContain('no longer fits');
+    expect(html).toContain('Yours: Sidama');
+    expect(html).toContain('Pool: 2400');
   });
 });
 

@@ -2,8 +2,7 @@ import { type Context, Hono, type Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { BagPreview, CoffeeChoice, CoffeeQuestion, Difference, RoasterQuestion } from '../../bag/import.js';
 import { importBags } from '../../bag/import.js';
-import { bagDetail } from '../../bag/library.js';
-import { useMine } from '../../coffee/edit.js';
+import { coffeeOfBag, type PastedFact, stillDiffering, useMine } from '../../coffee/edit.js';
 import {
   type ContractBag,
   type ContractError,
@@ -12,7 +11,7 @@ import {
   pasteLimits,
 } from '../../contract/bag-json.js';
 import { AddTabs } from '../components.js';
-import { type Env, requireAccount, todayFor } from '../context.js';
+import { type Env, requireAccount } from '../context.js';
 import { origin, processLabel } from '../format.js';
 import { AppPage } from '../layout.js';
 
@@ -49,7 +48,7 @@ for (const step of ['check', 'save'] as const) {
       if (result.differences.length === 0) {
         return c.redirect(result.bagIds.length === 1 ? `/bags/${result.bagIds[0]}` : '/', 303);
       }
-      return c.html(<SavedPage c={c} accountId={accountId} bagIds={result.bagIds} differences={result.differences} />);
+      return c.html(<SavedPage admin={c.var.admin} bagIds={result.bagIds} differences={result.differences} />);
     }
     return c.html(
       <AddPage admin={c.var.admin} json={json} answers={answers} result={result} />,
@@ -58,19 +57,51 @@ for (const step of ['check', 'save'] as const) {
   });
 }
 
-addRoutes.post('/coffees/:id/use-mine', async (c) => {
+addRoutes.post('/use-mine', async (c) => {
   const accountId = requireAccount(c);
   if (accountId instanceof Response) return accountId;
+  const { db } = c.var.config;
   const body = await c.req.parseBody();
-  const field = typeof body.field === 'string' ? body.field : '';
-  const yours = typeof body.yours === 'string' ? body.yours : null;
-  const coffeeId = positive(c.req.param('id'));
-  if (!fieldLabels[field]) return c.notFound();
-  const result = useMine(c.var.config.db, accountId, coffeeId, field, body.cleared === 'yes' ? null : yours);
+  const listed = readDifferences(body);
+  const picked = typeof body.use === 'string' && /^\d{1,6}$/.test(body.use) ? listed[Number(body.use)] : undefined;
+  if (picked === undefined || !listed.every(({ field }) => Object.hasOwn(fieldLabels, field))) return c.notFound();
+  const coffeeId = coffeeOfBag(db, accountId, picked.bagId);
+  if (coffeeId === undefined) return c.notFound();
+
+  const together = altitudeBounds.includes(picked.field)
+    ? listed.filter(({ bagId, field }) => bagId === picked.bagId && altitudeBounds.includes(field))
+    : [picked];
+  const result = useMine(db, accountId, coffeeId, together);
   if (result.status === 'not_found' || result.status === 'not_allowed') return c.notFound();
-  if (result.status !== 'saved') return c.text('That value can no longer be used here.', 409);
-  const bagId = positive(typeof body.bag === 'string' ? body.bag : '');
-  return c.redirect(bagId > 0 ? `/bags/${bagId}` : '/', 303);
+
+  const left = stillDiffering(db, accountId, listed);
+  const listedBags = new Set(listed.map(({ bagId }) => bagId));
+  const next = listedBags.size === 1 ? `/bags/${picked.bagId}` : '/';
+  if (result.status === 'saved' && left.length === 0) return c.redirect(next, 303);
+  const bagIds = [...new Set(left.map(({ bagId }) => bagId))];
+  const indexOf = new Map(bagIds.map((bagId, index) => [bagId, index]));
+  return c.html(
+    <AppPage title="Facts that differ" section="add" admin={c.var.admin}>
+      <h1>Facts that differ</h1>
+      {result.status === 'saved' ? (
+        <p class="ok" role="status">
+          Your value is used now.
+        </p>
+      ) : (
+        <p class="error" role="alert">
+          That value no longer fits the coffee's other facts, so nothing changed.
+        </p>
+      )}
+      <Differences
+        bagIds={bagIds}
+        differences={left.map((difference) => ({ ...difference, index: indexOf.get(difference.bagId) ?? 0 }))}
+      />
+      <a class="button" href={next}>
+        {listedBags.size === 1 ? 'Open the bag' : 'To the library'}
+      </a>
+    </AppPage>,
+    result.status === 'saved' ? 200 : 409,
+  );
 });
 
 // An export can be up to 20 MB, more than the app's 1 MB for other forms, so the sign-in is checked before the body.
@@ -97,9 +128,7 @@ addRoutes.post(
         <AppPage title="Imported" section="account" admin={c.var.admin}>
           <h1>Imported</h1>
           <p>{result.bagIds.length === 1 ? '1 bag was imported.' : `${result.bagIds.length} bags were imported.`}</p>
-          {result.differences.length > 0 && (
-            <Differences c={c} accountId={accountId} bagIds={result.bagIds} differences={result.differences} />
-          )}
+          {result.differences.length > 0 && <Differences bagIds={result.bagIds} differences={result.differences} />}
           <a class="button" href="/">
             To the library
           </a>
@@ -148,6 +177,20 @@ export function readAnswers(body: Record<string, unknown>): Answers {
   }
   if (body.private_set === 'yes') answers.private = body.private === 'yes';
   return answers;
+}
+
+/**
+ * The facts the "Use mine" page listed, from `bag_<n>`, `field_<n>` and `yours_<n>`, in order. A page has no other place
+ * to keep them, so its form carries them all. A browser posts each line break as CRLF, which the paste didn't have.
+ */
+function readDifferences(body: Record<string, unknown>): (PastedFact & { bagId: number })[] {
+  const text = (name: string) => (typeof body[name] === 'string' ? body[name].replace(/\r\n?/g, '\n') : undefined);
+  const listed: (PastedFact & { bagId: number })[] = [];
+  for (let n = 0; ; n++) {
+    const field = text(`field_${n}`);
+    if (field === undefined) return listed;
+    listed.push({ bagId: positive(text(`bag_${n}`)), field, yours: text(`yours_${n}`) ?? null });
+  }
 }
 
 /** The pasted document with every bag's private flag set from the review's tick, when the review sent one. */
@@ -475,13 +518,31 @@ function shown(value: string | null): string {
   return value;
 }
 
+const altitudeBounds = ['altitude_min_m', 'altitude_max_m'];
+
+/** The differences as the rows to show, a bag's two altitude bounds as one: `at` is a row's place in the whole list. */
+function rowsOf(differences: Difference[]): { at: number; label: string; pool: string; yours: string }[] {
+  const isPair = (min: Difference | undefined, max: Difference | undefined) =>
+    min?.index === max?.index && min?.field === 'altitude_min_m' && max?.field === 'altitude_max_m';
+  return differences.flatMap((difference, at) => {
+    const { field, pool, yours } = difference;
+    // The bounds are compared one after the other, so a pair is always side by side.
+    if (isPair(differences[at - 1], difference)) return [];
+    const max = differences[at + 1];
+    if (max !== undefined && isPair(difference, max)) {
+      const range = (from: string | null, to: string | null) => `${shown(from)} to ${shown(to)} m`;
+      return [{ at, label: 'Altitude range', pool: range(pool, max.pool), yours: range(yours, max.yours) }];
+    }
+    return [{ at, label: fieldLabels[field] ?? field, pool: shown(pool), yours: shown(yours) }];
+  });
+}
+
+const factsDiffer = (rows: number) => `${rows === 1 ? '1 fact differs' : `${rows} facts differ`} from the pool coffee`;
+
 function DifferencesNote(props: { differences: Difference[] }) {
   return (
     <div class="callout">
-      <strong>
-        {props.differences.length === 1 ? '1 fact differs' : `${props.differences.length} facts differ`} from the pool
-        coffee
-      </strong>
+      <strong>{factsDiffer(rowsOf(props.differences).length)}</strong>
       <p class="muted small">
         The pool keeps its values. After saving, you can use yours instead, which changes it for every account.
       </p>
@@ -489,64 +550,51 @@ function DifferencesNote(props: { differences: Difference[] }) {
   );
 }
 
-export function Differences(props: {
-  c: Context<Env>;
-  accountId: number;
-  bagIds: number[];
-  differences: Difference[];
-}) {
-  const today = todayFor(props.c, props.accountId);
+/** The facts that differ, each with a "Use mine" button. The one form carries them all, so using one can list the rest. */
+export function Differences(props: { bagIds: number[]; differences: Difference[] }) {
+  const rows = rowsOf(props.differences);
   return (
-    <section class="card">
-      <h2>
-        {props.differences.length === 1 ? '1 fact differs' : `${props.differences.length} facts differ`} from the pool
-        coffee
-      </h2>
+    <form method="post" action="/use-mine" class="card">
+      <h2>{factsDiffer(rows.length)}</h2>
       <p class="muted small">
         The pool keeps its values. Use yours to change it for every account; the change is logged. Gaps in the pool were
         filled from your paste.
       </p>
+      {props.differences.map(({ index, field, yours }, n) => (
+        <>
+          <input type="hidden" name={`bag_${n}`} value={String(props.bagIds[index] ?? 0)} />
+          <input type="hidden" name={`field_${n}`} value={field} />
+          {yours !== null && <input type="hidden" name={`yours_${n}`} value={yours} />}
+        </>
+      ))}
       <table class="rows">
         <tbody>
-          {props.differences.map((difference) => {
-            const bagId = props.bagIds[difference.index] ?? 0;
-            const coffeeId = bagDetail(props.c.var.config.db, props.accountId, bagId, today)?.coffeeId ?? 0;
-            return (
-              <tr>
-                <th>{fieldLabels[difference.field] ?? difference.field}</th>
-                <td>
-                  <strong>Pool: {shown(difference.pool)}</strong>
-                  <div class="muted small">Yours: {shown(difference.yours)}</div>
-                </td>
-                <td>
-                  <form method="post" action={`/coffees/${coffeeId}/use-mine`}>
-                    <input type="hidden" name="field" value={difference.field} />
-                    {difference.yours === null ? (
-                      <input type="hidden" name="cleared" value="yes" />
-                    ) : (
-                      <input type="hidden" name="yours" value={difference.yours} />
-                    )}
-                    <input type="hidden" name="bag" value={String(bagId)} />
-                    <button class="button secondary" type="submit">
-                      Use mine
-                    </button>
-                  </form>
-                </td>
-              </tr>
-            );
-          })}
+          {rows.map((row) => (
+            <tr>
+              <th>{row.label}</th>
+              <td>
+                <strong>Pool: {row.pool}</strong>
+                <div class="muted small">Yours: {row.yours}</div>
+              </td>
+              <td>
+                <button class="button secondary" type="submit" name="use" value={String(row.at)}>
+                  Use mine
+                </button>
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
-    </section>
+    </form>
   );
 }
 
-export function SavedPage(props: { c: Context<Env>; accountId: number; bagIds: number[]; differences: Difference[] }) {
+export function SavedPage(props: { admin: boolean; bagIds: number[]; differences: Difference[] }) {
   return (
-    <AppPage title="Saved" section="add" admin={props.c.var.admin}>
+    <AppPage title="Saved" section="add" admin={props.admin}>
       <h1>Saved</h1>
       <p>{props.bagIds.length === 1 ? 'Your bag is saved.' : `${props.bagIds.length} bags are saved.`}</p>
-      <Differences c={props.c} accountId={props.accountId} bagIds={props.bagIds} differences={props.differences} />
+      <Differences bagIds={props.bagIds} differences={props.differences} />
       <div class="actions">
         <a class="button" href={props.bagIds.length === 1 ? `/bags/${props.bagIds[0]}` : '/'}>
           {props.bagIds.length === 1 ? 'Open the bag' : 'To the library'}
