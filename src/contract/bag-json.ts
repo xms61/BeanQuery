@@ -184,7 +184,30 @@ export function parseBagsJson(json: string, limits: ContractLimits): ContractRes
 
   const tooLong = listsOverLimit(parsed, limits);
   if (tooLong.length > 0) return { ok: false, errors: tooLong };
-  return check(bagsDocument(limits), parsed);
+  return checkDocument(parsed, limits);
+}
+
+/**
+ * Checks the document around its bags first, then one bag at a time. Past the first errors, the others are only
+ * counted.
+ */
+function checkDocument(document: unknown, limits: ContractLimits): ContractResult {
+  const entries = (document as { bags?: unknown } | null)?.bags;
+  const schema = bagsDocument(limits);
+  if (!Array.isArray(entries)) return check(schema, document);
+
+  const found = new FirstErrors();
+  const around = schema.extend({ bags: z.array(z.unknown()).min(1) }).safeParse(document);
+  if (!around.success) found.add(around.error.issues);
+  const bags: ContractBag[] = [];
+  entries.forEach((entry, index) => {
+    const result = bag.safeParse(entry);
+    if (result.success) bags.push(result.data);
+    else found.add(result.error.issues, ['bags', index]);
+  });
+  return around.success && found.count === 0
+    ? { ok: true, value: { ...around.data, bags } }
+    : { ok: false, errors: found.list() };
 }
 
 /** The document's lists that are over their limit, found by their length alone, before any entry is checked. */
@@ -236,14 +259,27 @@ function check<T>(
 ): { ok: true; value: T } | { ok: false; errors: ContractError[] } {
   const result = schema.safeParse(input);
   if (result.success) return { ok: true, value: result.data };
-  const { issues } = result.error;
-  const errors = issues
-    .slice(0, maxErrors)
-    .map((issue) => ({ path: formatPath(issue.path), message: shorten(issue.message) }));
-  if (issues.length > maxErrors) {
-    errors.push({ path: '', message: `These are the first ${maxErrors} of ${issues.length} errors` });
+  const found = new FirstErrors();
+  found.add(result.error.issues);
+  return { ok: false, errors: found.list() };
+}
+
+/** The first 100 errors, and a count of them all. */
+class FirstErrors {
+  private readonly first: ContractError[] = [];
+  count = 0;
+
+  add(issues: z.core.$ZodIssue[], under: PropertyKey[] = []): void {
+    this.count += issues.length;
+    for (const { path, message } of issues.slice(0, maxErrors - this.first.length)) {
+      this.first.push({ path: formatPath([...under, ...path]), message: shorten(message) });
+    }
   }
-  return { ok: false, errors };
+
+  list(): ContractError[] {
+    if (this.count <= maxErrors) return this.first;
+    return [...this.first, { path: '', message: `These are the first ${maxErrors} of ${this.count} errors` }];
+  }
 }
 
 /** The JSON Schema an LLM prompt can point at: the contract with the paste limits. */

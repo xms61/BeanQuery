@@ -50,8 +50,15 @@ describe('isCloseName', () => {
     ['ethiopia sasaba', 'ethiopia sasaba', false],
     ['peru la danta', 'ethiopia sasaba', false],
     ['panama elida catuai', 'panama audaura geisha', false],
+    ['lot lot lot', 'lot 2', false],
   ])('%j and %j: %s', (a, b, close) => {
     expect(isCloseName(a, b)).toBe(close);
+  });
+
+  test('a name of more than 30 words is close to none', () => {
+    const words = (count: number) => Array.from({ length: count }, (_, i) => `w${i}`).join(' ');
+    expect([isCloseName(words(29), words(30)), isCloseName(words(30), words(29))]).toEqual([true, true]);
+    expect([isCloseName(words(29), words(31)), isCloseName(words(31), words(29))]).toEqual([false, false]);
   });
 });
 

@@ -173,9 +173,9 @@ async function signedInOnly(c: Context<Env>, next: Next) {
   await next();
 }
 
-/** Takes file uploads only, since the import forms send nothing else. The type must be the only one in the header. */
+/** Takes file uploads only, since the import forms send nothing else. The app has checked the rest of the header. */
 async function multipartOnly(c: Context<Env>, next: Next) {
-  if (!/^multipart\/form-data\s*;[^,]*$/i.test(c.req.header('content-type') ?? '')) {
+  if (!/^multipart\/form-data/i.test(c.req.header('content-type') ?? '')) {
     return c.text('Send the export as a file upload.', 415);
   }
   await next();
@@ -252,7 +252,7 @@ const positive = (value: string | undefined) => (/^[1-9]\d{0,15}$/.test(value ??
 
 type Outcome =
   | { status: 'preview'; bags: BagPreview[]; differences: Difference[] }
-  | { status: 'needs_roaster'; bags: RoasterQuestion[] }
+  | { status: 'needs_roaster'; bags: RoasterQuestion[]; left?: number }
   | { status: 'needs_coffee'; bags: CoffeeQuestion[]; left?: number }
   | { status: 'invalid'; errors: ContractError[] };
 
@@ -398,6 +398,7 @@ export function Outcome(props: { result: Outcome; answers: Answers }) {
             )}
           </fieldset>
         ))}
+        <QuestionsLeft result={result} />
         <button class="button" type="submit">
           Use these roasters
         </button>
@@ -432,11 +433,7 @@ export function Outcome(props: { result: Outcome; answers: Answers }) {
             </label>
           </fieldset>
         ))}
-        {result.left !== undefined && (
-          <p class="muted small">
-            These are the first {result.bags.length} beans to check. The other {result.left} come after these.
-          </p>
-        )}
+        <QuestionsLeft result={result} />
         <button class="button" type="submit">
           Use these coffees
         </button>
@@ -444,6 +441,15 @@ export function Outcome(props: { result: Outcome; answers: Answers }) {
     );
   }
   return kept;
+}
+
+function QuestionsLeft({ result }: { result: { bags: unknown[]; left?: number } }) {
+  if (result.left === undefined) return null;
+  return (
+    <p class="muted small">
+      These are the first {result.bags.length} questions. The other {result.left} come after these.
+    </p>
+  );
 }
 
 const coffeeOutcome: Record<BagPreview['coffee'], (name: string) => string> = {

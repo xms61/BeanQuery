@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { type CloseCoffee, closeCoffeeFinder, type FindCloseCoffees } from '../coffee/match.js';
+import { type CloseCoffee, CloseCoffeeFinder, closeCoffeesToList } from '../coffee/match.js';
 import { coffeeNameKey } from '../coffee/name-key.js';
 import {
   type BagFields,
@@ -72,8 +72,8 @@ export interface Difference {
 export type ImportResult =
   | { status: 'saved'; bagIds: number[]; differences: Difference[] }
   | { status: 'preview'; bags: BagPreview[]; differences: Difference[] }
-  | { status: 'needs_roaster'; bags: RoasterQuestion[] }
   /** `left` is how many more bags have a question, when they are not all in `bags`. */
+  | { status: 'needs_roaster'; bags: RoasterQuestion[]; left?: number }
   | { status: 'needs_coffee'; bags: CoffeeQuestion[]; left?: number }
   | { status: 'invalid'; errors: ContractError[] };
 
@@ -112,29 +112,26 @@ export function saveDocument(
     if ('roaster' in answer) resolved.push(answer);
     else questions.push({ index, entered: bag.roaster.name, ...answer });
   });
-  if (questions.length > 0) return { status: 'needs_roaster', bags: questions };
+  if (questions.length > 0) return { status: 'needs_roaster', ...firstQuestions(questions) };
 
   // Close matches come after the roasters, because they are looked for among the roaster's coffees.
   const targets: CoffeeTarget[] = [];
   const coffeeQuestions: CoffeeQuestion[] = [];
-  const findClose = closeCoffeeFinder(db, accountId);
+  const finder = new CloseCoffeeFinder(db, accountId);
   const beans = document.bags.map((bag, index) => `${resolved[index]?.roaster.id} ${coffeeNameKey(bag.coffee.name)}`);
   const privateBeans = new Set(beans.filter((_, index) => document.bags[index]?.personal?.private));
-  document.bags.forEach((bag, index) => {
+  for (const [index, bag] of document.bags.entries()) {
     const { roaster } = resolved[index] as { roaster: Roaster };
     // A bean that one bag here keeps private is private for its other bags too, unless they say `private: false`.
     const answer =
       bag.personal?.private === undefined && privateBeans.has(beans[index] as string)
         ? 'private'
-        : resolveCoffee(db, bag, roaster.id, choices.coffees?.[index], findClose);
+        : resolveCoffee(db, bag, roaster.id, choices.coffees?.[index], finder);
     if (Array.isArray(answer)) coffeeQuestions.push({ index, entered: bag.coffee.name, candidates: answer });
     targets.push(Array.isArray(answer) ? undefined : answer);
-  });
-  if (coffeeQuestions.length > maxQuestions) {
-    const left = coffeeQuestions.length - maxQuestions;
-    return { status: 'needs_coffee', bags: coffeeQuestions.slice(0, maxQuestions), left };
+    if (finder.compared > maxCompared) return { status: 'invalid', errors: [tooManyNewBeans] };
   }
-  if (coffeeQuestions.length > 0) return { status: 'needs_coffee', bags: coffeeQuestions };
+  if (coffeeQuestions.length > 0) return { status: 'needs_coffee', ...firstQuestions(coffeeQuestions) };
 
   const notes = resolveRoasterNotes(db, document.roaster_notes ?? [], suggest);
   if ('errors' in notes) return { status: 'invalid', errors: notes.errors };
@@ -196,7 +193,7 @@ function resolveCoffee(
   bag: ContractBag,
   roasterId: number,
   choice: CoffeeChoice | undefined,
-  findClose: FindCloseCoffees,
+  finder: CloseCoffeeFinder,
 ): CoffeeTarget | CloseCoffee[] {
   if (bag.personal?.private) return undefined;
   const nameKey = coffeeNameKey(bag.coffee.name);
@@ -205,25 +202,31 @@ function resolveCoffee(
       .prepare('SELECT 1 FROM coffee WHERE owner_account_id IS NULL AND roaster_id = ? AND name_key = ?')
       .get(roasterId, nameKey) !== undefined;
   if (inPool && typeof choice !== 'number') return undefined;
-  const candidates = findClose(roasterId, nameKey, { ownSameName: bag.personal?.private !== false });
+  const candidates = finder.find(roasterId, nameKey, { ownSameName: bag.personal?.private !== false });
   const picked = candidates.find((candidate) => candidate.id === choice);
   // A private coffee the user picked keeps the bag, even when another account published the bean since the question.
   if (inPool) return picked?.private ? picked : undefined;
   if (choice === 'new') return 'new';
-  if (choice === undefined) return candidates.length > 0 ? toList(candidates) : undefined;
+  if (choice === undefined) return candidates.length > 0 ? closeCoffeesToList(candidates) : undefined;
   // A stale or forged choice gets the question again.
-  return picked ?? toList(candidates);
+  return picked ?? closeCoffeesToList(candidates);
 }
 
-// With names of 500 characters, a page that asks this much is about 3 MB.
+// Keeps the page with the questions small.
 const maxQuestions = 100;
-const maxCandidates = 50;
 
-/** The coffees to list in a question: 50 at most, and the account's own first when that leaves some out. */
-function toList(candidates: CloseCoffee[]): CloseCoffee[] {
-  if (candidates.length <= maxCandidates) return candidates;
-  return candidates.toSorted((a, b) => Number(b.private) - Number(a.private)).slice(0, maxCandidates);
+/** The questions to ask now, and how many are left to ask once these are answered. */
+function firstQuestions<Question>(questions: Question[]): { bags: Question[]; left?: number } {
+  if (questions.length <= maxQuestions) return { bags: questions };
+  return { bags: questions.slice(0, maxQuestions), left: questions.length - maxQuestions };
 }
+
+// Enough for 2,000 new beans at a roaster that has 2,000 coffees.
+const maxCompared = 4_000_000;
+const tooManyNewBeans: ContractError = {
+  path: 'bags',
+  message: 'Too many new beans to compare with the coffees their roasters already have. Import fewer bags at a time',
+};
 
 export function resolveRoaster(
   db: DatabaseSync,

@@ -52,6 +52,13 @@ export function createApp(config: WebConfig): Hono<Env> {
     }),
   );
   app.use(config.origin === undefined ? csrf() : csrf({ origin: config.origin }));
+  // The standard allows a boundary of 70 characters at most.
+  const multipart = /^multipart\/form-data[ \t]*;[ \t]*boundary=("?)[^",;\s]{1,70}\1$/i;
+  app.use(async (c, next) => {
+    const type = c.req.header('content-type') ?? '';
+    if (/multipart/i.test(type) && !multipart.test(type)) return c.text('That form upload can’t be read.', 415);
+    await next();
+  });
   app.use(async (c, next) => {
     // The assets are public and cacheable: no session is read or renewed, so no cache can keep a session cookie. The
     // health check needs no session either.

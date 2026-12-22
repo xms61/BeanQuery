@@ -207,6 +207,18 @@ describe('parseBagsJson', () => {
     expect(errorsOf(document, exportLimits)).toHaveLength(100);
   });
 
+  test('lists errors outside the bags first, so that many in the bags don’t hide them', () => {
+    const document = example();
+    document.grinders = [{ name: '', note: null }];
+    document.bags = Array.from({ length: 5000 }, () => ({ coffee: { varieties: Array(20).fill(1) } }));
+    const errors = errorsOf(document, exportLimits);
+    expect(errors).toHaveLength(101);
+    expect(errors[0]).toEqual({ path: 'grinders[0].name', message: 'Must not be empty' });
+    expect(errors[1]?.path).toBe('bags[0].roaster');
+    const inOneBag = errorsOf({ ...example(), bags: [document.bags[0]] }).length;
+    expect(errors[100]?.message).toBe(`These are the first 100 of ${1 + 5000 * inOneBag} errors`);
+  });
+
   test('cuts a long error message', () => {
     const document = example();
     for (let i = 0; i < 1000; i++) document[`unknown_${i}`] = 1;

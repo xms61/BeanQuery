@@ -303,6 +303,23 @@ describe('limits and failures', () => {
     expect(sent).toBeLessThanOrEqual(17);
   });
 
+  test('a multipart boundary longer than the standard allows is refused before the body is parsed', async () => {
+    const { app } = setup();
+    const post = async (type: string, boundary: string) => {
+      const body = `--${boundary}\r\nContent-Disposition: form-data; name="account_number"\r\n\r\nA\r\n--${boundary}--\r\n`;
+      const headers = { Origin: 'http://localhost', 'Content-Type': type };
+      return (await app.request('/sign-in', { method: 'POST', body, headers })).status;
+    };
+    const longest = 'b'.repeat(70);
+    // 400 is the sign-in form's own answer, to an account number that isn't one.
+    expect(await post(`multipart/form-data; boundary=${longest}`, longest)).toBe(400);
+    expect(await post(`multipart/form-data; boundary="${longest}"`, longest)).toBe(400);
+    expect(await post(`multipart/form-data; boundary=${longest}b`, `${longest}b`)).toBe(415);
+    expect(await post(`Multipart/Form-Data; charset=utf-8; boundary=${longest}b`, `${longest}b`)).toBe(415);
+    expect(await post('multipart/form-data', longest)).toBe(415);
+    expect(await post('multipart/form-data\u00a0; boundary=b', 'b')).toBe(415);
+  });
+
   test('a paste sent after the session ended goes to the sign-in page', async () => {
     const { request } = setup();
     const response = await request('/add/check', { form: { json: 'x'.repeat(100 * 1024) } });

@@ -526,6 +526,32 @@ describe('the import’s own body limit', () => {
     expect(Number(db.prepare('SELECT count(*) AS n FROM bag').get()?.n)).toBe(0);
   });
 
+  test('asks about 100 roasters at a time, and keeps the answers already given', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const document = structuredClone(fixture);
+    document.bags = Array.from({ length: 150 }, (_, index) => {
+      const bag = structuredClone(fixture.bags[0]);
+      bag.roaster = { name: `Nord ${index}` };
+      return bag;
+    });
+    const roaster = String(db.prepare("SELECT id FROM roaster WHERE slug = 'nord-kaffe'").get()?.id);
+    const send = async (answered: number) => {
+      const multipart = new FormData();
+      multipart.set('json', JSON.stringify(document));
+      for (let index = 0; index < answered; index++) multipart.set(`roaster_${index}`, roaster);
+      return (await request('/import', { multipart, cookie: me.cookie })).text();
+    };
+    const first = await send(0);
+    expect(first.match(/<fieldset/g)).toHaveLength(100);
+    expect(first).toContain('The other 50 come after these.');
+    const second = await send(100);
+    expect(second.match(/<fieldset/g)).toHaveLength(50);
+    expect(second).toContain(`<input type="hidden" name="roaster_99" value="${roaster}"/>`);
+    expect(second).not.toContain('come after these');
+    expect(await send(150)).toContain('150 bags were imported.');
+  });
+
   test('asks about 100 coffees at a time, and keeps the answers already given', async () => {
     const { db, request } = setup();
     const me = await redeemed(request, db);

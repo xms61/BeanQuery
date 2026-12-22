@@ -439,6 +439,23 @@ describe('importBags', () => {
       db.close();
     });
 
+    test('refuses an export with more new beans than can be compared with their roaster’s coffees', () => {
+      const db = seeded();
+      const add = db.prepare('INSERT INTO coffee (roaster_id, name, name_key, decaf) VALUES (1, ?, ?, 0)');
+      for (let i = 0; i < 4000; i++) add.run(`Lot ${i}`, `lot ${i}`);
+      const doc = document();
+      doc.bags = Array.from({ length: 1001 }, (_, i) => ({
+        ...doc.bags[0],
+        coffee: { ...doc.bags[0].coffee, name: `Lot x${i}` },
+      }));
+      expect(importBags(db, 1, JSON.stringify(doc), { limits: exportLimits })).toEqual({
+        status: 'invalid',
+        errors: [{ path: 'bags', message: expect.stringMatching(/fewer bags at a time/) }],
+      });
+      expect(db.prepare('SELECT count(*) AS n FROM bag').get()).toEqual({ n: 0 });
+      db.close();
+    });
+
     test('lists at most 50 close coffees, the account’s own first when there are more, and takes any as an answer', () => {
       const db = seeded();
       const add = db.prepare(
@@ -490,9 +507,9 @@ describe('importBags', () => {
       const started = performance.now();
       const result = importBags(db, 1, JSON.stringify(doc), { limits: exportLimits });
       expect(performance.now() - started).toBeLessThan(3000);
-      expect(result).toMatchObject({ status: 'needs_roaster' });
+      expect(result).toMatchObject({ status: 'needs_roaster', left: 400 });
       const { bags } = result as { bags: { candidates: { slug: string }[] }[] };
-      expect(bags).toHaveLength(500);
+      expect(bags).toHaveLength(100);
       expect(bags[7]?.candidates.map((roaster) => roaster.slug)).toEqual(['nord-kaffe', 'nord-7']);
       db.close();
     });
