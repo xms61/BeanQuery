@@ -16,6 +16,7 @@ export const exportLimits: ContractLimits = { maxBytes: 20 * 1024 * 1024, maxBag
 const maxText = 500;
 const maxListItems = 20;
 const maxNotes = 500;
+const maxErrors = 100;
 
 const text = z.string().max(maxText, `At most ${maxText} characters`);
 const name = text.min(1, 'Must not be empty');
@@ -162,7 +163,7 @@ export interface ContractError {
 
 export type ContractResult = { ok: true; value: BagsDocument } | { ok: false; errors: ContractError[] };
 
-/** Validates pasted or uploaded JSON by the contract's import rules, reporting every error by field path. */
+/** Validates pasted or uploaded JSON by the contract's import rules, reporting the first 100 errors by field path. */
 export function parseBagsJson(json: string, limits: ContractLimits): ContractResult {
   const bytes = Buffer.byteLength(json, 'utf8');
   if (bytes > limits.maxBytes) {
@@ -179,7 +180,24 @@ export function parseBagsJson(json: string, limits: ContractLimits): ContractRes
     return { ok: false, errors: [{ path: '', message: `Not valid JSON: ${(error as Error).message}` }] };
   }
 
+  const tooLong = listsOverLimit(parsed, limits);
+  if (tooLong.length > 0) return { ok: false, errors: tooLong };
   return check(bagsDocument(limits), parsed);
+}
+
+/** The document's lists that are over their limit, found by their length alone, before any entry is checked. */
+function listsOverLimit(document: unknown, limits: ContractLimits): ContractError[] {
+  if (typeof document !== 'object' || document === null) return [];
+  const lists = document as Record<string, unknown>;
+  const over = (path: string, max: number, what: string): ContractError[] => {
+    const list = lists[path];
+    return Array.isArray(list) && list.length > max ? [{ path, message: `At most ${max} ${what}` }] : [];
+  };
+  return [
+    ...over('bags', limits.maxBags, 'bags'),
+    ...over('roaster_notes', maxNotes, 'roaster notes'),
+    ...over('grinders', maxNotes, 'grinders'),
+  ];
 }
 
 export type ContractBag = BagsDocument['bags'][number];
@@ -216,10 +234,12 @@ function check<T>(
 ): { ok: true; value: T } | { ok: false; errors: ContractError[] } {
   const result = schema.safeParse(input);
   if (result.success) return { ok: true, value: result.data };
-  return {
-    ok: false,
-    errors: result.error.issues.map((issue) => ({ path: formatPath(issue.path), message: issue.message })),
-  };
+  const { issues } = result.error;
+  const errors = issues.slice(0, maxErrors).map((issue) => ({ path: formatPath(issue.path), message: issue.message }));
+  if (issues.length > maxErrors) {
+    errors.push({ path: '', message: `These are the first ${maxErrors} of ${issues.length} errors` });
+  }
+  return { ok: false, errors };
 }
 
 /** The JSON Schema an LLM prompt can point at: the contract with the paste limits. */

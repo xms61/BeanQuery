@@ -153,6 +153,15 @@ describe('signing in', () => {
     expect(response.status).toBe(403);
   });
 
+  test.each(['multipart/form-data', 'text/plain', 'text/ping'])('refuses a %s post from another site', async (type) => {
+    const { request } = setup();
+    const response = await request('/sign-in', {
+      form: { account_number: 'nope' },
+      headers: { Origin: 'https://evil.example', 'Content-Type': type },
+    });
+    expect(response.status).toBe(403);
+  });
+
   test('without HTTPS in development uses a plain cookie name without Secure', async () => {
     const { db, request } = setup({ secureCookies: false });
     const { code } = createInvite(db, new Date('2026-10-12T12:00:00Z'));

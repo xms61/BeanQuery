@@ -82,6 +82,22 @@ describe('a printed altitude', () => {
     expect(printedAltitude('5,200 ft')).toBe(1585);
     expect(printedAltitude('1.800-2.000 msnm')).toBe(1900);
     expect(printedAltitude('Approx. 1900m')).toBe(1900);
+    expect(printedAltitude('1700-1900 m (5\u00a0577\u20136\u00a0233\u00a0ft)')).toBe(1800);
+    expect(printedAltitude('5,577\tft, 1700 m')).toBe(1700);
+  });
+});
+
+describe('reading a long printed altitude', () => {
+  test.each([
+    ['spaces', ' '],
+    ['digits', '1'],
+    ['spaced digits', '1 '],
+  ])('stays fast on 500 characters of %s', (_, unit) => {
+    const printed = `1800 m 5900 ft${unit.repeat(500)}`.slice(0, 500);
+    const started = performance.now();
+    // One value is quick either way; an account's statistics read one per bag.
+    for (let i = 0; i < 1000; i++) printedAltitude(printed);
+    expect(performance.now() - started).toBeLessThan(200);
   });
 });
 
