@@ -24,7 +24,7 @@ export function importRoasters(db: DatabaseSync, listings: readonly RoasterListi
   const countListed = db.prepare("SELECT count(*) AS total FROM roaster WHERE source = 'every_coffee'");
 
   const summary: ImportSummary = { added: 0, renamed: 0, unchanged: 0, notListed: 0 };
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     for (const listing of listings) {
       const nameKey = roasterNameKey(listing.name);

@@ -71,21 +71,37 @@ const coreOf = (nameKey: string) =>
     .filter((word) => word !== '' && !fillerWords.has(word))
     .join(' ');
 
+const firstWord = (core: string) => core.split(' ', 1)[0] ?? '';
+
+/** Finds registered roasters whose names are close to an entered name that resolved to none. */
+export type SuggestRoasters = (enteredName: string) => Roaster[];
+
 /**
- * Registered roasters whose names are close to an entered name that resolved to none: the same once filler words
- * such as "Coffee" or "Roasters" are dropped, or one starting with the other. At most ten, in id order.
+ * Close names are the same once filler words such as "Coffee" or "Roasters" are dropped, or one starts with the
+ * other. At most ten, in id order. The registry's thousands of names are read once, on the first lookup, and grouped by
+ * first word, which close names always share. So make one suggester per import, not one per bag.
  */
-export function suggestRoasters(db: DatabaseSync, enteredName: string): Roaster[] {
-  const entered = coreOf(roasterNameKey(enteredName));
-  if (entered === '') return [];
-  const isClose = (core: string) =>
-    core !== '' && (core === entered || core.startsWith(`${entered} `) || entered.startsWith(`${core} `));
-  return db
-    .prepare('SELECT id, name, name_key, slug, source FROM roaster ORDER BY id')
-    .all()
-    .filter((row) => isClose(coreOf(String(row.name_key))))
-    .slice(0, 10)
-    .map(toRoaster);
+export function roasterSuggester(db: DatabaseSync): SuggestRoasters {
+  let byFirstWord: Map<string, { core: string; roaster: Roaster }[]> | undefined;
+  return (enteredName) => {
+    const entered = coreOf(roasterNameKey(enteredName));
+    if (entered === '') return [];
+    byFirstWord ??= roastersByFirstWord(db);
+    const isClose = (core: string) =>
+      core === entered || core.startsWith(`${entered} `) || entered.startsWith(`${core} `);
+    return (byFirstWord.get(firstWord(entered)) ?? [])
+      .filter(({ core }) => isClose(core))
+      .slice(0, 10)
+      .map(({ roaster }) => roaster);
+  };
+}
+
+function roastersByFirstWord(db: DatabaseSync) {
+  const rows = db.prepare('SELECT id, name, name_key, slug, source FROM roaster ORDER BY id').all();
+  return Map.groupBy(
+    rows.map((row) => ({ core: coreOf(String(row.name_key)), roaster: toRoaster(row) })),
+    ({ core }) => firstWord(core),
+  );
 }
 
 function toRoaster(row: Record<string, unknown> | undefined): Roaster {

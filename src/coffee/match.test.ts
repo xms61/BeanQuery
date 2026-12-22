@@ -9,6 +9,7 @@ import { openDatabase } from '../db.js';
 import { importRoasters } from '../roaster/import.js';
 import { isCloseName } from './match.js';
 import { rebuildCollectiveRatings } from './rating.js';
+import { searchPool } from './search.js';
 
 const fixture = JSON.parse(
   readFileSync(new URL('../contract/fixtures/owner-bags-2026-10-12.json', import.meta.url), 'utf8'),
@@ -49,8 +50,15 @@ describe('isCloseName', () => {
     ['ethiopia sasaba', 'ethiopia sasaba', false],
     ['peru la danta', 'ethiopia sasaba', false],
     ['panama elida catuai', 'panama audaura geisha', false],
+    ['lot lot lot', 'lot 2', false],
   ])('%j and %j: %s', (a, b, close) => {
     expect(isCloseName(a, b)).toBe(close);
+  });
+
+  test('a name of more than 30 words is close to none', () => {
+    const words = (count: number) => Array.from({ length: count }, (_, i) => `w${i}`).join(' ');
+    expect([isCloseName(words(29), words(30)), isCloseName(words(30), words(29))]).toEqual([true, true]);
+    expect([isCloseName(words(29), words(31)), isCloseName(words(31), words(29))]).toEqual([false, false]);
   });
 });
 
@@ -175,6 +183,128 @@ describe('close matches on import', () => {
     const db = seeded();
     paste(db, 2, [sasaba('Ethiopia Sasaba Lot 2')], { 0: 'new' });
     expect(paste(db, 2, [sasaba('ETHIOPIA SASABA')])).toMatchObject({ status: 'saved' });
+    db.close();
+  });
+});
+
+describe('buying an own private bean again', () => {
+  const secret = (personal?: object) => sasaba('Secret Lot', personal);
+  const inPool = (db: DatabaseSync) => searchPool(db, 1, { query: 'secret' }).map((coffee) => coffee.name);
+  /** Account 2 keeps "Secret Lot" private, as coffee 6. */
+  const withSecret = () => {
+    const db = seeded();
+    addBag(db, 2, secret({ private: true }));
+    return db;
+  };
+  const question = {
+    status: 'needs_coffee',
+    bags: [{ index: 0, entered: 'Secret Lot', candidates: [{ id: 6, name: 'Secret Lot', private: true }] }],
+  };
+
+  test('asks first when the paste does not say whether it is private, and publishes nothing', () => {
+    const db = withSecret();
+    expect(paste(db, 2, [secret()])).toEqual(question);
+    expect(paste(db, 2, [secret({ rating: 4 })])).toEqual(question);
+    expect(count(db, 'bag WHERE account_id = 2')).toBe(1);
+    expect(inPool(db)).toEqual([]);
+    db.close();
+  });
+
+  test('asks for a bag typed in by hand too', () => {
+    const db = withSecret();
+    expect(addBag(db, 2, secret())).toEqual(question);
+    expect(addBag(db, 2, secret(), { coffeeChoice: 6 })).toMatchObject({ status: 'saved' });
+    expect(inPool(db)).toEqual([]);
+    db.close();
+  });
+
+  test('picking the private coffee puts the bag on it, and a second account still does not find the bean', () => {
+    const db = withSecret();
+    const bag = secret();
+    bag.harvest = '2026/27';
+    expect(paste(db, 2, [bag], { 0: 6 })).toMatchObject({ status: 'saved', bagIds: [7] });
+    expect(db.prepare('SELECT coffee_id FROM bag WHERE id = 7').get()).toEqual({ coffee_id: 6 });
+    expect(count(db, "coffee_harvest WHERE harvest = '2026/27'")).toBe(0);
+    expect(inPool(db)).toEqual([]);
+    db.close();
+  });
+
+  test('picking the private coffee holds when another account publishes the bean before the save', () => {
+    const db = withSecret();
+    addBag(db, 1, secret());
+    const bag = secret();
+    bag.harvest = '2026/27';
+    expect(paste(db, 2, [bag], { 0: 6 })).toMatchObject({ status: 'saved', bagIds: [8] });
+    expect(db.prepare('SELECT coffee_id FROM bag WHERE id = 8').get()).toEqual({ coffee_id: 6 });
+    expect(count(db, "coffee_harvest WHERE harvest = '2026/27'")).toBe(0);
+    db.close();
+  });
+
+  test('publishes it as a new pool coffee when the user says so: by picking new, or by private: false', () => {
+    for (const [bag, choices] of [
+      [secret(), { 0: 'new' }],
+      [secret({ private: false }), {}],
+    ] as const) {
+      const db = withSecret();
+      expect(paste(db, 2, [bag], choices)).toMatchObject({ status: 'saved' });
+      expect(inPool(db)).toEqual(['Secret Lot']);
+      expect(count(db, 'coffee WHERE owner_account_id = 2')).toBe(1);
+      db.close();
+    }
+  });
+
+  test('offers the private coffee along with close pool coffees', () => {
+    const db = withSecret();
+    addBag(db, 1, sasaba('Secret Lot 2'));
+    expect(paste(db, 2, [secret()])).toMatchObject({
+      status: 'needs_coffee',
+      bags: [
+        {
+          candidates: [
+            { id: 6, private: true },
+            { id: 7, private: false },
+          ],
+        },
+      ],
+    });
+    db.close();
+  });
+
+  test('in one paste, a bean that one bag keeps private is private for its other bags too, pool match or not', () => {
+    for (const inPoolAlready of [false, true]) {
+      const db = seeded();
+      if (inPoolAlready) addBag(db, 1, secret());
+      const unsaid = secret();
+      unsaid.harvest = '2026/27';
+      // The first bag was answered "new" before the second was marked private: private wins.
+      expect(paste(db, 2, [unsaid, secret({ private: true }), secret({ rating: 4 })], { 0: 'new' })).toMatchObject({
+        status: 'saved',
+        differences: [],
+      });
+      expect(
+        db
+          .prepare(
+            `SELECT count(DISTINCT coffee_id) AS coffees, count(c.owner_account_id) AS private
+             FROM bag b JOIN coffee c ON c.id = b.coffee_id WHERE b.account_id = 2`,
+          )
+          .get(),
+      ).toEqual({ coffees: 1, private: 3 });
+      expect(count(db, "coffee_harvest WHERE harvest = '2026/27'")).toBe(0);
+      expect(inPool(db)).toEqual(inPoolAlready ? ['Secret Lot'] : []);
+      db.close();
+    }
+  });
+
+  test('in one paste, private: false publishes that bag next to a private one of the same bean', () => {
+    const db = seeded();
+    expect(paste(db, 2, [secret({ private: true }), secret({ private: false })])).toMatchObject({ status: 'saved' });
+    expect(inPool(db)).toEqual(['Secret Lot']);
+    db.close();
+  });
+
+  test("another account's private coffee of that name asks nothing, so its existence stays hidden", () => {
+    const db = withSecret();
+    expect(paste(db, 1, [secret()])).toMatchObject({ status: 'saved' });
     db.close();
   });
 });

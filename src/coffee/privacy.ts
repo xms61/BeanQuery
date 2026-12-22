@@ -3,7 +3,7 @@ import type { CoffeeChoice, CoffeeQuestion, Difference } from '../bag/import.js'
 import { Saver } from '../bag/import.js';
 import type { ContractBag } from '../contract/bag-json.js';
 import { readCoffee } from './edit.js';
-import { closeCoffees } from './match.js';
+import { CloseCoffeeFinder, closeCoffeesToList } from './match.js';
 
 export type MakePrivateResult =
   | { status: 'saved'; coffeeId: number; movedBags: number }
@@ -85,16 +85,16 @@ export function applyPublish(
     target = Number(exact.id);
   } else {
     // Only pool coffees: the bean is leaving the account's private coffees.
-    const candidates = closeCoffees(db, accountId, bag.roasterId, bag.nameKey).filter((c) => !c.private);
+    const candidates = new CloseCoffeeFinder(db, accountId).find(bag.roasterId, bag.nameKey).filter((c) => !c.private);
+    const question = { index: 0, entered: facts.name, candidates: closeCoffeesToList(candidates) };
     if (choice === 'new' || (choice === undefined && candidates.length === 0)) {
       target = null;
     } else if (choice === undefined) {
-      return { status: 'needs_coffee', bags: [{ index: 0, entered: facts.name, candidates }] };
+      return { status: 'needs_coffee', bags: [question] };
     } else {
       const chosen = candidates.find((c) => c.id === choice);
       // A stale or forged choice gets the question again.
-      if (chosen === undefined)
-        return { status: 'needs_coffee', bags: [{ index: 0, entered: facts.name, candidates }] };
+      if (chosen === undefined) return { status: 'needs_coffee', bags: [question] };
       target = chosen.id;
     }
   }
@@ -164,7 +164,7 @@ function copyToPrivate(db: DatabaseSync, poolId: number, accountId: number): num
 }
 
 function inTransaction<T>(db: DatabaseSync, work: () => T, keep: (result: T) => boolean): T {
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const result = work();
     db.exec(keep(result) ? 'COMMIT' : 'ROLLBACK');

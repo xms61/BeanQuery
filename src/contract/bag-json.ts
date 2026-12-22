@@ -11,14 +11,24 @@ export interface ContractLimits {
 }
 
 export const pasteLimits: ContractLimits = { maxBytes: 256 * 1024, maxBags: 50 };
-export const exportLimits: ContractLimits = { maxBytes: 20 * 1024 * 1024, maxBags: 5000 };
+// Reading and showing a document can take 40 times its size in memory, and the server has 512 MB. A bag takes about 2 KB.
+export const exportLimits: ContractLimits = { maxBytes: 4 * 1024 * 1024, maxBags: 5000 };
 
 const maxText = 500;
+const maxWrittenOut = 1500;
 const maxListItems = 20;
 const maxNotes = 500;
+const maxErrors = 100;
+const maxMessage = 300;
 
 const text = z.string().max(maxText, `At most ${maxText} characters`);
-const name = text.min(1, 'Must not be empty');
+// Names are matched in Unicode's written-out form (NFKD), so that form has a limit too.
+const name = text
+  .min(1, 'Must not be empty')
+  .refine(
+    (value) => value.length > maxText || value.normalize('NFKD').length <= maxWrittenOut,
+    `At most ${maxWrittenOut} characters once its special characters are written out`,
+  );
 const textList = z.array(text).max(maxListItems, `At most ${maxListItems} items`);
 const date = z.iso.date({ error: 'A real date as YYYY-MM-DD' });
 const wholeFrom0 = z.int().min(0);
@@ -162,7 +172,7 @@ export interface ContractError {
 
 export type ContractResult = { ok: true; value: BagsDocument } | { ok: false; errors: ContractError[] };
 
-/** Validates pasted or uploaded JSON by the contract's import rules, reporting every error by field path. */
+/** Validates pasted or uploaded JSON by the contract's import rules, reporting the first 100 errors by field path. */
 export function parseBagsJson(json: string, limits: ContractLimits): ContractResult {
   const bytes = Buffer.byteLength(json, 'utf8');
   if (bytes > limits.maxBytes) {
@@ -179,7 +189,47 @@ export function parseBagsJson(json: string, limits: ContractLimits): ContractRes
     return { ok: false, errors: [{ path: '', message: `Not valid JSON: ${(error as Error).message}` }] };
   }
 
-  return check(bagsDocument(limits), parsed);
+  const tooLong = listsOverLimit(parsed, limits);
+  if (tooLong.length > 0) return { ok: false, errors: tooLong };
+  return checkDocument(parsed, limits);
+}
+
+/**
+ * Checks the document around its bags first, then one bag at a time. Past the first errors, the others are only
+ * counted.
+ */
+function checkDocument(document: unknown, limits: ContractLimits): ContractResult {
+  const entries = (document as { bags?: unknown } | null)?.bags;
+  const schema = bagsDocument(limits);
+  if (!Array.isArray(entries)) return check(schema, document);
+
+  const found = new FirstErrors();
+  const around = schema.extend({ bags: z.array(z.unknown()).min(1) }).safeParse(document);
+  if (!around.success) found.add(around.error.issues);
+  const bags: ContractBag[] = [];
+  entries.forEach((entry, index) => {
+    const result = bag.safeParse(entry);
+    if (result.success) bags.push(result.data);
+    else found.add(result.error.issues, ['bags', index]);
+  });
+  return around.success && found.count === 0
+    ? { ok: true, value: { ...around.data, bags } }
+    : { ok: false, errors: found.list() };
+}
+
+/** The document's lists that are over their limit, found by their length alone, before any entry is checked. */
+function listsOverLimit(document: unknown, limits: ContractLimits): ContractError[] {
+  if (typeof document !== 'object' || document === null) return [];
+  const lists = document as Record<string, unknown>;
+  const over = (path: string, max: number, what: string): ContractError[] => {
+    const list = lists[path];
+    return Array.isArray(list) && list.length > max ? [{ path, message: `At most ${max} ${what}` }] : [];
+  };
+  return [
+    ...over('bags', limits.maxBags, 'bags'),
+    ...over('roaster_notes', maxNotes, 'roaster notes'),
+    ...over('grinders', maxNotes, 'grinders'),
+  ];
 }
 
 export type ContractBag = BagsDocument['bags'][number];
@@ -216,10 +266,27 @@ function check<T>(
 ): { ok: true; value: T } | { ok: false; errors: ContractError[] } {
   const result = schema.safeParse(input);
   if (result.success) return { ok: true, value: result.data };
-  return {
-    ok: false,
-    errors: result.error.issues.map((issue) => ({ path: formatPath(issue.path), message: issue.message })),
-  };
+  const found = new FirstErrors();
+  found.add(result.error.issues);
+  return { ok: false, errors: found.list() };
+}
+
+/** The first 100 errors, and a count of them all. */
+class FirstErrors {
+  private readonly first: ContractError[] = [];
+  count = 0;
+
+  add(issues: z.core.$ZodIssue[], under: PropertyKey[] = []): void {
+    this.count += issues.length;
+    for (const { path, message } of issues.slice(0, maxErrors - this.first.length)) {
+      this.first.push({ path: formatPath([...under, ...path]), message: shorten(message) });
+    }
+  }
+
+  list(): ContractError[] {
+    if (this.count <= maxErrors) return this.first;
+    return [...this.first, { path: '', message: `These are the first ${maxErrors} of ${this.count} errors` }];
+  }
 }
 
 /** The JSON Schema an LLM prompt can point at: the contract with the paste limits. */
@@ -230,6 +297,11 @@ export function bagsJsonSchema(): Record<string, unknown> {
     description: 'Generated from src/contract/bag-json.ts by pnpm contract:schema. Do not edit by hand.',
     ...z.toJSONSchema(bagsDocument(pasteLimits), { target: 'draft-2020-12', io: 'input' }),
   };
+}
+
+/** Cuts a long message: one for unknown fields names every one of them. */
+function shorten(message: string): string {
+  return message.length > maxMessage ? `${message.slice(0, maxMessage)}…` : message;
 }
 
 function formatPath(path: readonly PropertyKey[]): string {

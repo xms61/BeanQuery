@@ -43,7 +43,7 @@ const listFacts = [
 export function editCoffee(db: DatabaseSync, accountId: number, coffeeId: number, input: unknown): CoffeeEditResult {
   const parsed = parseCoffee(input);
   if (!parsed.ok) return { status: 'invalid', errors: parsed.errors };
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const result = applyCoffeeEdit(db, accountId, coffeeId, parsed.value);
     db.exec(result.status === 'saved' ? 'COMMIT' : 'ROLLBACK');
@@ -104,13 +104,19 @@ export function writeCoffeeFacts(
     ).run(coffeeId, editorId, field, oldValue, newValue);
   };
 
+  const next = new Map<string, SQLInputValue>();
   for (const [column, read] of scalarFacts) {
-    const next = read(facts);
-    const previous = row[column] as SQLInputValue;
-    if (previous === next) continue;
-    db.prepare(`UPDATE coffee SET ${column} = ? WHERE id = ?`).run(next, coffeeId);
-    if (column === 'name') db.prepare('UPDATE coffee SET name_key = ? WHERE id = ?').run(nameKey, coffeeId);
-    log(column, asText(column, previous), asText(column, next));
+    const value = read(facts);
+    if (row[column] === value) continue;
+    next.set(column, value);
+    log(column, asText(column, row[column] as SQLInputValue), asText(column, value));
+  }
+  if (next.has('name')) next.set('name_key', nameKey);
+  if (next.size > 0) {
+    // In one statement, because the table checks the altitude bounds against each other: written one by one, a range
+    // moved past the old one would fail halfway.
+    const columns = [...next.keys()].map((column) => `${column} = ?`).join(', ');
+    db.prepare(`UPDATE coffee SET ${columns} WHERE id = ?`).run(...next.values(), coffeeId);
   }
   for (const { field, table, column, read } of listFacts) {
     const previous = readList(db, table, column, coffeeId);
@@ -126,23 +132,63 @@ export function writeCoffeeFacts(
   return { status: 'saved', changed };
 }
 
+/** A pasted value for one fact, as a difference carries it: text, a number as text, `true` or `false`, or a list as JSON. */
+export interface PastedFact {
+  field: string;
+  yours: string | null;
+}
+
 /**
- * Applies one value the user picked with "Use mine" after a paste reported it as differing. `yours` is the value as
- * the difference carried it: text, a number as text, `true` or `false`, or a list as JSON.
+ * Applies values the user picked with "Use mine" after a paste reported them as differing, in one edit: two altitude
+ * bounds have to change together, since either new one can be past the other old one.
  */
-export function useMine(
-  db: DatabaseSync,
-  accountId: number,
-  coffeeId: number,
-  field: string,
-  yours: string | null,
-): CoffeeEditResult {
+export function useMine(db: DatabaseSync, accountId: number, coffeeId: number, picked: PastedFact[]): CoffeeEditResult {
   // Before reading or checking anything: a check error on a stored value would reveal another account's facts.
   const denied = checkAccess(db, accountId, coffeeId);
   if (denied !== undefined) return denied;
   const facts = readCoffee(db, coffeeId) as CoffeeFacts;
-  setFact(facts, field, yours);
+  for (const { field, yours } of picked) setFact(facts, field, yours);
   return editCoffee(db, accountId, coffeeId, facts);
+}
+
+/** The coffee an own bag is on; undefined when the account has no such bag. */
+export function coffeeOfBag(db: DatabaseSync, accountId: number, bagId: number): number | undefined {
+  const row = db.prepare('SELECT coffee_id FROM bag WHERE id = ? AND account_id = ?').get(bagId, accountId);
+  return row === undefined ? undefined : Number(row.coffee_id);
+}
+
+/**
+ * The pasted values that differ from their bag's coffee as it is now, each with the coffee's value: since the paste,
+ * the account used some, and another account may have edited others. Leaves out bags that aren't the account's.
+ */
+export function stillDiffering<T extends PastedFact & { bagId: number }>(
+  db: DatabaseSync,
+  accountId: number,
+  pasted: T[],
+): (T & { pool: string | null })[] {
+  const factsOfBag = new Map<number, CoffeeFacts | undefined>();
+  const factsOf = (bagId: number) => {
+    if (!factsOfBag.has(bagId)) {
+      const coffeeId = coffeeOfBag(db, accountId, bagId);
+      factsOfBag.set(bagId, coffeeId === undefined ? undefined : readCoffee(db, coffeeId));
+    }
+    return factsOfBag.get(bagId);
+  };
+  return pasted.flatMap((value) => {
+    const facts = factsOf(value.bagId);
+    if (facts === undefined) return [];
+    const pool = factText(facts, value.field);
+    return pool === value.yours ? [] : [{ ...value, pool }];
+  });
+}
+
+/** One fact in its logged form, the opposite of `setFact`. */
+function factText(facts: CoffeeFacts, field: string): string | null {
+  const scalar = scalarFacts.find(([column]) => column === field);
+  if (scalar !== undefined) return asText(field, scalar[1](facts));
+  const list = listFacts.find((fact) => fact.field === field);
+  if (list === undefined) throw new Error(`${field} is not a coffee fact`);
+  return JSON.stringify(list.read(facts));
 }
 
 /**

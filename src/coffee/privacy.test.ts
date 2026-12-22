@@ -114,6 +114,17 @@ describe('publishBean', () => {
     db.close();
   });
 
+  test('lists at most 50 close pool coffees, and takes any close one as an answer', () => {
+    const db = seeded();
+    const bagId = bagIdOf(addBag(db, 2, sasaba({ private: true }, 'Lot')));
+    const add = db.prepare('INSERT INTO coffee (id, roaster_id, name, name_key, decaf) VALUES (?, 1, ?, ?, 0)');
+    for (let i = 101; i <= 160; i++) add.run(i, `Lot ${i}`, `lot ${i}`);
+    const asked = publishBean(db, 2, bagId) as { bags: { candidates: { id: number }[] }[] };
+    expect(asked.bags[0]?.candidates.map(({ id }) => id)).toEqual(Array.from({ length: 50 }, (_, i) => 101 + i));
+    expect(publishBean(db, 2, bagId, { coffeeChoice: 155 })).toMatchObject({ status: 'saved', coffeeId: 155 });
+    db.close();
+  });
+
   test('without a match, the private coffee itself becomes the pool coffee, and its rating counts', () => {
     const db = seeded();
     const ids = [2, 3, 4].map((accountId) =>

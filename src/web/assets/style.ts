@@ -21,6 +21,8 @@ const darkTokens = `
   --phase-peak-bg: #1F3322;
   --phase-past: #C48265;
   --phase-past-bg: #3A241B;
+  --phase-frozen: #6FA0C6;
+  --phase-frozen-bg: #1D2E3B;
   --freeze-default: #6FA0C6;`;
 
 /**
@@ -52,6 +54,8 @@ ${fontFaces}
   --phase-peak-bg: #DCE9DA;
   --phase-past: #8A4B32;
   --phase-past-bg: #F2DFD5;
+  --phase-frozen: #3A6585;
+  --phase-frozen-bg: #DCE7EF;
   --freeze-default: #49779A;
   --font-text: 'Familjen Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-code: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
@@ -177,6 +181,7 @@ input[name='q'] { width: 280px; }
 .phase-rested { background: var(--phase-resting-bg); color: var(--phase-rested-ink); }
 .phase-peak { background: var(--phase-peak-bg); color: var(--phase-peak); }
 .phase-past { background: var(--phase-past-bg); color: var(--phase-past); }
+.phase-frozen { background: var(--phase-frozen-bg); color: var(--phase-frozen); }
 
 .plan-bar { display: block; max-width: 100%; height: auto; }
 .plan-bar.faded { opacity: 0.45; }

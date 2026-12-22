@@ -153,6 +153,15 @@ describe('signing in', () => {
     expect(response.status).toBe(403);
   });
 
+  test.each(['multipart/form-data', 'text/plain', 'text/ping'])('refuses a %s post from another site', async (type) => {
+    const { request } = setup();
+    const response = await request('/sign-in', {
+      form: { account_number: 'nope' },
+      headers: { Origin: 'https://evil.example', 'Content-Type': type },
+    });
+    expect(response.status).toBe(403);
+  });
+
   test('without HTTPS in development uses a plain cookie name without Secure', async () => {
     const { db, request } = setup({ secureCookies: false });
     const { code } = createInvite(db, new Date('2026-10-12T12:00:00Z'));
@@ -267,10 +276,54 @@ describe('the account page', () => {
 });
 
 describe('limits and failures', () => {
-  test('a body over 1 MB is refused before it is parsed', async () => {
+  test('a visitor’s body over 1 MB is refused before it is parsed', async () => {
     const { request } = setup();
     const response = await request('/sign-in', { form: { account_number: 'A'.repeat(1024 * 1024) } });
     expect(response.status).toBe(413);
+  });
+
+  test('a visitor’s form is at most 16 KB, and no more of it is read', async () => {
+    const { app, request } = setup();
+    const large = await request('/sign-in', { form: { account_number: 'A'.repeat(16 * 1024) } });
+    expect([large.status, (await large.text()).includes('more than 16 KB')]).toEqual([413, true]);
+
+    let sent = 0;
+    const body = new ReadableStream(
+      {
+        pull(controller) {
+          sent += 1;
+          controller.enqueue(new Uint8Array(1024));
+          if (sent === 100) controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const init = { method: 'POST', body, duplex: 'half', headers: { Origin: 'http://localhost' } };
+    expect((await app.request('/sign-in', init as RequestInit)).status).toBe(413);
+    expect(sent).toBeLessThanOrEqual(17);
+  });
+
+  test('a multipart boundary longer than the standard allows is refused before the body is parsed', async () => {
+    const { app } = setup();
+    const post = async (type: string, boundary: string) => {
+      const body = `--${boundary}\r\nContent-Disposition: form-data; name="account_number"\r\n\r\nA\r\n--${boundary}--\r\n`;
+      const headers = { Origin: 'http://localhost', 'Content-Type': type };
+      return (await app.request('/sign-in', { method: 'POST', body, headers })).status;
+    };
+    const longest = 'b'.repeat(70);
+    // 400 is the sign-in form's own answer, to an account number that isn't one.
+    expect(await post(`multipart/form-data; boundary=${longest}`, longest)).toBe(400);
+    expect(await post(`multipart/form-data; boundary="${longest}"`, longest)).toBe(400);
+    expect(await post(`multipart/form-data; boundary=${longest}b`, `${longest}b`)).toBe(415);
+    expect(await post(`Multipart/Form-Data; charset=utf-8; boundary=${longest}b`, `${longest}b`)).toBe(415);
+    expect(await post('multipart/form-data', longest)).toBe(415);
+    expect(await post('multipart/form-data\u00a0; boundary=b', 'b')).toBe(415);
+  });
+
+  test('a paste sent after the session ended goes to the sign-in page', async () => {
+    const { request } = setup();
+    const response = await request('/add/check', { form: { json: 'x'.repeat(100 * 1024) } });
+    expect([response.status, response.headers.get('location')]).toEqual([303, '/sign-in']);
   });
 
   test('an unexpected error shows a generic page, without its message or stack', async () => {
@@ -298,6 +351,28 @@ describe('limits and failures', () => {
 describe('the app’s settings', () => {
   test('refuse a default time zone that is not one, before any page can fail on it', () => {
     expect(() => setup({ defaultTimeZone: 'Europe/Berlín' })).toThrow(/DEFAULT_TIME_ZONE/);
+  });
+});
+
+describe('every page', () => {
+  test('starts with the doctype, so browsers lay it out by the standards', async () => {
+    const { request, db } = setup();
+    const { cookie } = await redeemed(request, db);
+    const pages = [
+      await request('/sign-in'),
+      await request('/redeem'),
+      await request('/nothing-here'),
+      await request('/sign-in', { form: { number: '1'.repeat(1024 * 1024) } }),
+      await request('/', { cookie }),
+      await request('/pool', { cookie }),
+      await request('/add', { cookie }),
+      await request('/stats', { cookie }),
+      await request('/nothing-here', { cookie }),
+    ];
+    for (const page of pages) {
+      const html = await page.text();
+      expect([page.status, html.slice(0, 32)]).toEqual([page.status, '<!DOCTYPE html><html lang="en"><']);
+    }
   });
 });
 

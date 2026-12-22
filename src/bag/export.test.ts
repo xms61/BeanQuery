@@ -7,6 +7,8 @@ import { openDatabase } from '../db.js';
 import { importRoasters } from '../roaster/import.js';
 import { exportBags } from './export.js';
 import { importBags } from './import.js';
+import { addBag, editBag } from './manage.js';
+import { repasteBag } from './repaste.js';
 
 const fixture = JSON.parse(
   readFileSync(new URL('../contract/fixtures/owner-bags-2026-10-12.json', import.meta.url), 'utf8'),
@@ -123,6 +125,62 @@ describe('exportBags', () => {
     expect(
       db.prepare('SELECT owner_account_id FROM coffee WHERE owner_account_id IS NOT NULL ORDER BY 1').all(),
     ).toEqual([{ owner_account_id: 1 }, { owner_account_id: 2 }]);
+    db.close();
+  });
+});
+
+describe('a blank grinder name', () => {
+  const grinders = (db: DatabaseSync, accountId: number) =>
+    db.prepare('SELECT name FROM grinder WHERE account_id = ?').all(accountId);
+  const withGrinder = (grinder: string) => {
+    const bag = structuredClone(fixture.bags[0]);
+    bag.brew.grinder = grinder;
+    return bag;
+  };
+  const importsBack = (db: DatabaseSync, accountId: number) =>
+    importBags(db, accountId, JSON.stringify(exportBags(db, 1)), { limits: exportLimits });
+
+  test.each(['', '   '])('is no grinder when pasted, typed, edited or pasted onto a bag (%j)', (blank) => {
+    const db = seeded();
+    const bag = withGrinder(blank);
+    const document = { schema: 'beanquery.bags/v1', bags: [bag] };
+    importBags(db, 1, JSON.stringify(document), { limits: exportLimits });
+    addBag(db, 1, bag);
+    const { roaster: _roaster, coffee: _coffee, ...fields } = bag;
+    expect(editBag(db, 1, 1, fields)).toEqual({ status: 'saved' });
+    expect(repasteBag(db, 1, 1, JSON.stringify(document))).toMatchObject({ status: 'saved' });
+
+    expect(grinders(db, 1)).toEqual([]);
+    expect(exportBags(db, 1).bags.map((b) => b.brew.grinder)).toEqual([null, null]);
+    expect(importsBack(db, 2)).toMatchObject({ status: 'saved' });
+    db.close();
+  });
+
+  test('is skipped in a document’s list of grinders', () => {
+    const db = seeded();
+    const document = {
+      schema: 'beanquery.bags/v1',
+      bags: [withGrinder('Ode')],
+      grinders: [
+        { name: ' ', note: 'Nameless' },
+        { name: 'Ode', note: null },
+      ],
+    };
+    importBags(db, 1, JSON.stringify(document), { limits: exportLimits });
+    expect(grinders(db, 1)).toEqual([{ name: 'Ode' }]);
+    db.close();
+  });
+
+  test('that is already stored is left out of the export, so the export imports back', () => {
+    const db = seeded();
+    importBags(db, 1, JSON.stringify(fixture), { limits: exportLimits });
+    db.exec("INSERT INTO grinder (id, account_id, name) VALUES (99, 1, '')");
+    db.exec('UPDATE bag SET grinder_id = 99 WHERE id = 1');
+
+    const exported = exportBags(db, 1);
+    expect(exported.grinders?.map((g) => g.name)).toEqual(['Fellow Ode Gen 2']);
+    expect(exported.bags[0]?.brew.grinder).toBeNull();
+    expect(importsBack(db, 2)).toMatchObject({ status: 'saved' });
     db.close();
   });
 });

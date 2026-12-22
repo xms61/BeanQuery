@@ -11,7 +11,8 @@ const flag = (value: unknown) => (value === null ? null : value === 1);
 /**
  * Writes all of one account's bags, grinders and roaster notes in the bag JSON contract, with every bag's `personal`
  * block filled and each roaster's slug, so the file imports back into any account. Leaves out app bookkeeping: ids,
- * `source` and the raw import payload.
+ * `source` and the raw import payload. A grinder stored without a name, as pastes once could, counts as none: the
+ * contract refuses it, and with it the whole file.
  */
 export function exportBags(db: DatabaseSync, accountId: number): BagsDocument {
   const bags = contractBags(db, accountId, null);
@@ -25,7 +26,7 @@ export function exportBags(db: DatabaseSync, accountId: number): BagsDocument {
     .map((row) => ({ roaster: { name: String(row.name), slug: String(row.slug) }, note: String(row.note) }));
 
   const grinders = db
-    .prepare('SELECT name, note FROM grinder WHERE account_id = ? ORDER BY id')
+    .prepare("SELECT name, note FROM grinder WHERE account_id = ? AND name != '' ORDER BY id")
     .all(accountId)
     .map((row) => ({ name: String(row.name), note: text(row.note) }));
 
@@ -54,7 +55,7 @@ function contractBags(db: DatabaseSync, accountId: number, bagId: number | null)
        FROM bag b
        JOIN coffee c ON c.id = b.coffee_id
        JOIN roaster r ON r.id = c.roaster_id
-       LEFT JOIN grinder g ON g.account_id = b.account_id AND g.id = b.grinder_id
+       LEFT JOIN grinder g ON g.account_id = b.account_id AND g.id = b.grinder_id AND g.name != ''
        WHERE b.account_id = ?1 AND (?2 IS NULL OR b.id = ?2)
        ORDER BY b.id`,
     )

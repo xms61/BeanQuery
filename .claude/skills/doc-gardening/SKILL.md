@@ -7,8 +7,8 @@ description: Bring the docs and agent instructions back in line with the code - 
 
 The doc rules are in [docs/KNOWLEDGE_BASE.md](../../../docs/KNOWLEDGE_BASE.md); this is the procedure.
 
-1. Run `pnpm check:docs`. Its warnings are the first work: re-verify each stale doc, and fill or remove each template placeholder.
-2. For each doc in the AGENTS.md map, compare what it claims (commands, paths, names, rules, the code map in ARCHITECTURE.md) with the code.
+1. Run `pnpm check:docs`. Its warnings are the first work: re-verify each stale doc, and fill or remove each template placeholder. It calls a doc stale only when its status is `verified`, so also list every doc by age and start with the oldest: `git grep -h -o "^last-verified: 20.*" -- "*.md" | sort | uniq -c` for the dates, `git grep -l "^last-verified: <date>"` for the files.
+2. For each doc in the AGENTS.md map, and for `prompts/`, REVIEW.md and `.claude/agents/`, which the map or the doc check leaves out, compare what it claims (commands, paths, names, rules, the code map in ARCHITECTURE.md) with the code.
    - The doc is wrong and the code is right: fix the doc and set `last-verified` to today's UTC date.
    - The code looks wrong: add a row to the [tech-debt tracker](../../../docs/exec-plans/tech-debt-tracker.md). A gardening pass doesn't change behavior.
    - The doc can't be fixed now: set its status to `stub` so nobody relies on it.

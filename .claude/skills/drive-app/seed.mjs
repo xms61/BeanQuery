@@ -2,6 +2,8 @@
 // Seeds a fresh database for a drive-app run: the fixture's roasters, one admin account holding the fixture's first
 // four bags, and the fifth bag as a document to paste. Run `pnpm build` first; this imports the built app from dist/.
 // The account number is written to a file in the run folder, never printed, so it stays out of logs and chat.
+// Roast dates move with the calendar: the fixture's reference date becomes today, so every run starts with the same
+// phases, toasts and "Coming up" list. Today is this machine's date, as the browser reports its zone at sign-in.
 //   node .claude/skills/drive-app/seed.mjs --db <run>/beanquery.db --out <run>
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -31,7 +33,9 @@ const { createAdmin } = await import(dist('account/bootstrap.js'));
 const { importBags } = await import(dist('bag/import.js'));
 const { pasteLimits } = await import(dist('contract/bag-json.js'));
 
-const fixture = JSON.parse(readFileSync(join(repo, 'src/contract/fixtures/owner-bags-2026-10-12.json'), 'utf8'));
+const fixture = fromToday(
+  JSON.parse(readFileSync(join(repo, 'src/contract/fixtures/owner-bags-2026-10-12.json'), 'utf8')),
+);
 mkdirSync(values.out, { recursive: true });
 mkdirSync(dirname(values.db), { recursive: true });
 const db = openDatabase(values.db);
@@ -58,3 +62,19 @@ writeFileSync(
 console.log(
   `Seeded ${seeded.bagIds.length} bags. Account number in account-number.txt; the bag to paste in paste-one-bag.json.`,
 );
+
+function fromToday(document) {
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const shift = today - Date.parse(document.reference_date);
+  const moved = (date) => new Date(Date.parse(date) + shift).toISOString().slice(0, 10);
+  return {
+    ...document,
+    reference_date: moved(document.reference_date),
+    bags: document.bags.map((bag) => {
+      if (bag.roast_date.date === null) return bag;
+      const date = moved(bag.roast_date.date);
+      return { ...bag, roast_date: { ...bag.roast_date, date, printed: date.split('-').reverse().join('.') } };
+    }),
+  };
+}

@@ -2,9 +2,10 @@ import { type Context, Hono } from 'hono';
 import { deleteGrinder, editGrinder, listGrinders } from '../../bag/gear.js';
 import { browsePool, coffeePage, type PoolFilter } from '../../coffee/search.js';
 import { listRoasters, type RoasterFilter, type RoasterRow, roasterFor, setRoasterNote } from '../../roaster/notes.js';
+import { postedText } from '../bag-form.js';
 import { LiveRegion, RatingBeans } from '../components.js';
 import { type Env, requireAccount } from '../context.js';
-import { origin, processLabel, shortDate } from '../format.js';
+import { altitudeText, origin, processLabel, shortDate } from '../format.js';
 import { AppPage } from '../layout.js';
 
 /** The pool and a coffee's page, the roasters with the account's private notes, and the account's gear. */
@@ -169,7 +170,7 @@ poolRoutes.get('/pool/:id', (c) => {
                 label="Process"
                 value={facts.process.printed ?? (facts.process.category && processLabel(facts.process.category))}
               />
-              <Fact label="Altitude" value={facts.altitude.printed} />
+              <Fact label="Altitude" value={altitudeText(facts.altitude)} />
               <Fact label="Roaster’s notes" value={facts.tasting_notes.join(', ')} />
             </tbody>
           </table>
@@ -304,7 +305,7 @@ poolRoutes.post('/roasters/:id/note', async (c) => {
   if (accountId instanceof Response) return accountId;
   const roasterId = positive(c.req.param('id'));
   const body = await c.req.parseBody();
-  const note = typeof body.note === 'string' ? body.note : '';
+  const note = typeof body.note === 'string' ? postedText(body.note) : '';
   const result = setRoasterNote(c.var.config.db, accountId, roasterId, note);
   if (result.status === 'not_found') return c.notFound();
   if (result.status === 'too_long') {

@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-10-14
+last-verified: 2026-12-21
 ---
 
 # Agent tools
@@ -12,10 +12,10 @@ Which files configure the coding agent and how to extend them. This repo is set 
 | :-- | :-- |
 | [CLAUDE.md](../CLAUDE.md) | Imports AGENTS.md (an import instead of a symlink, because symlinks break on Windows checkouts), plus notes only Claude Code needs |
 | [AGENTS.md](../AGENTS.md) | The map, commands and boundaries |
-| [REVIEW.md](../REVIEW.md) | What the reviewer subagent and people report and skip |
+| [REVIEW.md](../REVIEW.md) | How to get the whole change under review, and what the review agents and people report and skip |
 | [.claude/settings.json](../.claude/settings.json) | Permissions, sandbox and the guard hook |
-| [.claude/agents/reviewer.md](../.claude/agents/reviewer.md) | Fresh-context review subagent |
-| [.claude/agents/security-reviewer.md](../.claude/agents/security-reviewer.md) | Fresh-context security review against the OWASP Top 10:2025, ASVS 5.0 and Hono, Node and TypeScript pitfalls, for changes to the web layer, accounts, admin, input, SQL or dependencies. Update its Hono version floor when new advisories appear |
+| [.claude/agents/reviewer.md](../.claude/agents/reviewer.md) | Fresh-context review subagent, for a change, an area or the whole repo |
+| [.claude/agents/security-reviewer.md](../.claude/agents/security-reviewer.md) | Fresh-context security review against the OWASP Top 10:2025, ASVS 5.0 and Hono, Node and TypeScript pitfalls, for changes to the web layer, accounts, admin, input, SQL or dependencies. It looks up current advisories in every review, so it holds no version numbers to maintain |
 | `.claude/skills/` | Procedures loaded on demand: [exec-plan](../.claude/skills/exec-plan/SKILL.md), [doc-gardening](../.claude/skills/doc-gardening/SKILL.md), [drive-app](../.claude/skills/drive-app/SKILL.md) (start the web app on a seeded scratch database and drive its features in a browser, with a [feature map](../.claude/skills/drive-app/features/README.md)), [retro](../.claude/skills/retro/SKILL.md) (user-invoked: turn a session's struggles into proposed checks, pointers and deletions) |
 | [scripts/agent-hooks/guard-tool-use.mjs](../scripts/agent-hooks/guard-tool-use.mjs) | Blocks edits to `.env`, keys, lockfiles and `.git/`, and commands that skip hooks, force-push or touch `.env` |
 
