@@ -329,6 +329,8 @@ describe('admin screens data', () => {
     expect(all.coffees.map((c) => c.name)).not.toContain('Secret Danta');
     expect(all.coffees.find((c) => c.name === 'Ethiopia Sasaba')).toMatchObject({ bags: 2, edits: 1 });
     expect(adminPoolCoffees(db, 1, 'nord danta')).toMatchObject({ total: 1, coffees: [{ name: 'Peru La Danta' }] });
+    expect(adminPoolCoffees(db, 1, 'nor dan')).toMatchObject({ total: 1, coffees: [{ name: 'Peru La Danta' }] });
+    expect(adminPoolCoffees(db, 1, 'nor tanat')).toMatchObject({ total: 0 });
     expect(adminPoolCoffees(db, 2)).toEqual({ status: 'not_admin' });
     db.close();
   });

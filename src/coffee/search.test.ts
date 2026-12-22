@@ -75,6 +75,21 @@ describe('searchPool', () => {
     db.close();
   });
 
+  test('finds a word that is still being typed, or its middle, and needs every word to match', () => {
+    const db = seeded();
+    for (const query of ['s', 'sas', 'Sasab', 'asaba', 'ethi sas', 'nord heirl']) {
+      expect([query, names(searchPool(db, 3, { query }))]).toEqual([
+        query,
+        expect.arrayContaining(['Ethiopia Sasaba']),
+      ]);
+    }
+    expect(names(browsePool(db, 3, { query: 'dant' }).coffees)).toEqual(['Peru La Danta']);
+    expect(searchPool(db, 3, { query: 'sasab peru' })).toEqual([]);
+    // Words are matched one by one, never across the gap between two.
+    expect(searchPool(db, 3, { query: 'kaffeethiopia' })).toEqual([]);
+    db.close();
+  });
+
   test("never shows another account's private bean, and shows the account's own only when asked", () => {
     const db = seeded();
     expect(names(searchPool(db, 1, { query: 'secret', includeOwnPrivate: true }))).toEqual([]);

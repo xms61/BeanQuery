@@ -35,9 +35,10 @@ describe('live filters and searches', () => {
     const { request, cookie } = await withBags();
     const pages: [path: string, filtered: string, shown: string, hidden: string][] = [
       ['/', '/?roaster=Tanat', 'Panama - Elida', 'Ethiopia Sasaba'],
-      ['/pool', '/pool?q=Elida', 'Panama - Elida', 'Ethiopia Sasaba'],
-      ['/add/pool', '/add/pool?q=Elida', 'Panama - Elida', 'Ethiopia Sasaba'],
-      ['/admin/coffees', '/admin/coffees?q=Elida', 'Panama - Elida', 'Ethiopia Sasaba'],
+      // Half a word, as the search sends while someone is still typing.
+      ['/pool', '/pool?q=Eli', 'Panama - Elida', 'Ethiopia Sasaba'],
+      ['/add/pool', '/add/pool?q=Eli', 'Panama - Elida', 'Ethiopia Sasaba'],
+      ['/admin/coffees', '/admin/coffees?q=Eli', 'Panama - Elida', 'Ethiopia Sasaba'],
       ['/roasters', '/roasters?q=Tanat', 'Tanat', 'Sasaba'],
     ];
     for (const [path, filtered, shown, hidden] of pages) {

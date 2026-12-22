@@ -127,7 +127,8 @@ export interface PoolCoffeeRow {
 
 /**
  * The pool coffees for the admin, by roaster and name, with every account's bag count and the edit log's size. A
- * query matches when each word appears in the coffee's or the roaster's name. At most `limit` rows, with the total.
+ * query matches when each word appears, whole or in part, in the coffee's or the roaster's name. At most `limit` rows,
+ * with the total.
  */
 export function adminPoolCoffees(
   db: DatabaseSync,
@@ -148,7 +149,7 @@ export function adminPoolCoffees(
     )
     .all()
     .filter((row) => {
-      const haystack = `${roasterNameKey(String(row.name_key))} ${row.roaster_key}`.split(' ');
+      const haystack = `${roasterNameKey(String(row.name_key))} ${row.roaster_key}`;
       return words.every((word) => haystack.includes(word));
     });
   return {
