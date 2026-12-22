@@ -102,6 +102,28 @@ describe('reminders', () => {
     db.close();
   });
 
+  test('plan days past any calendar date show nothing, and leave the other bags’ reminders', () => {
+    const db = seeded();
+    // The contract takes any whole number of days, so these can already be stored.
+    for (const [bagId, day] of [
+      [1, Number.MAX_SAFE_INTEGER],
+      [3, 3_000_000],
+    ] as const) {
+      db.prepare(
+        `UPDATE bag SET rest_from = ?1, rest_to = ?1, portion_from = ?1, portion_to = ?1, peak_from = ?1,
+           peak_to = ?1, mid_peak = ?1 WHERE id = ?2`,
+      ).run(day, bagId);
+    }
+    const result = reminders(db, 1, '2026-10-12');
+    expect(events(result.due)).toEqual(['2 portion 2026-10-01', '2 mid_peak 2026-10-10']);
+    expect(events(result.comingUp)).toEqual([]);
+
+    // A window that opens on a real day and never closes is still due.
+    db.exec('UPDATE bag SET portion_from = 12, peak_from = 12 WHERE id = 1');
+    expect(events(reminders(db, 1, '2026-10-12').due)).toContain('1 portion 2026-09-30');
+    db.close();
+  });
+
   test("never shows or dismisses another account's bags", () => {
     const db = seeded();
     expect(reminders(db, 2, '2026-10-12')).toEqual({ due: [], comingUp: [] });

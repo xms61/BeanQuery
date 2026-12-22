@@ -424,7 +424,10 @@ function RepastePage(props: {
           )}
           <h2>What pasting does</h2>
           <ul class="muted small">
-            <li>The bag's own fields in the JSON replace the old ones; personal fields it leaves out are kept.</li>
+            <li>
+              The bag's own fields in the JSON replace the old ones; personal fields and the alternative water it leaves
+              out are kept.
+            </li>
             <li>
               {detail.inPool
                 ? 'Bean facts only fill the pool coffee’s gaps. A value that differs is shown with a “Use mine” button.'

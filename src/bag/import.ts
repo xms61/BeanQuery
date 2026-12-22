@@ -271,9 +271,13 @@ export class Saver {
     private readonly source: 'json' | 'manual' = 'json',
   ) {}
 
-  /** The account's grinder with this name, ignoring case and spaces, created if missing. A given note replaces the old one. */
-  grinder(enteredName: string, note?: string | null): number {
-    const name = enteredName.trim();
+  /**
+   * The account's grinder with this name, ignoring case and spaces, created if missing. A given note replaces the old
+   * one. A blank name is no grinder: the contract refuses a nameless one, so an export with it would not import back.
+   */
+  grinder(enteredName: string | null, note?: string | null): number | null {
+    const name = enteredName?.trim() ?? '';
+    if (name === '') return null;
     const existing = this.db
       .prepare('SELECT id FROM grinder WHERE account_id = ? AND lower(trim(name)) = lower(?)')
       .get(this.accountId, name);
@@ -332,7 +336,7 @@ export class Saver {
     const values: Record<string, SQLInputValue> = {
       account_id: this.accountId,
       coffee_id: coffeeId,
-      ...bagColumns(bag, bag.brew.grinder === null ? null : this.grinder(bag.brew.grinder)),
+      ...bagColumns(bag, this.grinder(bag.brew.grinder)),
       rated_on: bag.personal?.rating == null ? null : today(),
       source: this.source,
       import_payload: this.source === 'json' ? JSON.stringify(bag) : null,
