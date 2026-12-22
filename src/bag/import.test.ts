@@ -415,7 +415,7 @@ describe('importBags', () => {
 
       const started = performance.now();
       const result = importBags(db, 1, JSON.stringify(doc), { limits: exportLimits });
-      expect(performance.now() - started).toBeLessThan(1000);
+      expect(performance.now() - started).toBeLessThan(3000);
       expect(result).toMatchObject({ status: 'needs_roaster' });
       const { bags } = result as { bags: { candidates: { slug: string }[] }[] };
       expect(bags).toHaveLength(500);

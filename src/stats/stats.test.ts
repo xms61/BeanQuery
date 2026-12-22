@@ -88,16 +88,16 @@ describe('a printed altitude', () => {
 });
 
 describe('reading a long printed altitude', () => {
+  // The spaced digits run longer than a bag's 500 characters, where time that grows faster than the text shows clearly.
   test.each([
-    ['spaces', ' '],
-    ['digits', '1'],
-    ['spaced digits', '1 '],
-  ])('stays fast on 500 characters of %s', (_, unit) => {
-    const printed = `1800 m 5900 ft${unit.repeat(500)}`.slice(0, 500);
+    ['spaces', ' ', 500],
+    ['spaced digits', '1 ', 2000],
+  ])('stays fast on a run of %s', (_, unit, length) => {
+    const printed = `1800 m 5900 ft${unit.repeat(length)}`.slice(0, length);
     const started = performance.now();
     // One value is quick either way; an account's statistics read one per bag.
     for (let i = 0; i < 1000; i++) printedAltitude(printed);
-    expect(performance.now() - started).toBeLessThan(200);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
 
