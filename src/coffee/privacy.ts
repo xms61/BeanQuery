@@ -6,9 +6,7 @@ import { readCoffee } from './edit.js';
 import { CloseCoffeeFinder, closeCoffeesToList } from './match.js';
 
 export type MakePrivateResult =
-  | { status: 'saved'; coffeeId: number; movedBags: number }
-  | { status: 'not_found' }
-  | { status: 'already_private' };
+  { status: 'saved'; coffeeId: number; movedBags: number } | { status: 'not_found' } | { status: 'already_private' };
 
 export type PublishResult =
   | { status: 'saved'; coffeeId: number; movedBags: number; differences: Difference[] }
