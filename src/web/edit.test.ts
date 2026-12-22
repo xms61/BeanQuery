@@ -4,7 +4,7 @@ import { importBags } from '../bag/import.js';
 import { addBag } from '../bag/manage.js';
 import { parseBag, pasteLimits } from '../contract/bag-json.js';
 import { bagToForm, formToBag } from './bag-form.js';
-import { fixture, redeemed, setup } from './test-support.js';
+import { fixture, formValues, redeemed, setup } from './test-support.js';
 
 type Db = ReturnType<typeof setup>['db'];
 const count = (db: Db, table: string) => Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n);
@@ -126,6 +126,52 @@ describe('entering a bag by hand', () => {
     ).toEqual({
       slug: 'nord-kaffe',
     });
+  });
+
+  test('asks before publishing a bean the account keeps private, because an unticked box may be an oversight', async () => {
+    const { db, request, me } = await withBags();
+    const secret = structuredClone(fixture.bags[0]);
+    secret.coffee.name = 'Secret Lot';
+    secret.personal = { private: true };
+    addBag(db, me.accountId, secret);
+    const them = await redeemed(request, db);
+    const pool = async () => (await request('/pool?q=secret', { cookie: them.cookie })).text();
+    const secretId = String(db.prepare("SELECT id FROM coffee WHERE name = 'Secret Lot'").get()?.id);
+    const form = { 'roaster.name': 'Nord Kaffe', 'coffee.name': 'Secret Lot' };
+
+    const asked = await (await request('/add/manual', { form, cookie: me.cookie })).text();
+    expect(asked).toContain('Is “Secret Lot” one of these coffees?');
+    expect(asked).toContain(`name="coffee_0" value="${secretId}"`);
+    expect(count(db, 'bag')).toBe(6);
+    expect(await pool()).not.toContain('Secret Lot');
+
+    const saved = await request('/add/manual', { form: { ...form, coffee_0: secretId }, cookie: me.cookie });
+    expect(saved.status).toBe(303);
+    expect(db.prepare('SELECT coffee_id FROM bag WHERE id = 7').get()).toEqual({ coffee_id: Number(secretId) });
+    expect(await pool()).not.toContain('Secret Lot');
+
+    await request('/add/manual', { form: { ...form, coffee_0: 'new' }, cookie: me.cookie });
+    expect(await pool()).toContain('Secret Lot');
+  });
+
+  test('an answer counts only for the name it was asked about', async () => {
+    const { db, request, me } = await withBags();
+    const secret = structuredClone(fixture.bags[0]);
+    secret.coffee.name = 'Secret Lot';
+    secret.personal = { private: true };
+    addBag(db, me.accountId, secret);
+    const form = { 'roaster.name': 'Nord Kaffe', 'coffee.name': 'Ethiopia Sasaba Lot 2' };
+    const asked = await (await request('/add/manual', { form, cookie: me.cookie })).text();
+    expect(asked).toContain('Is “Ethiopia Sasaba Lot 2” one of these coffees?');
+
+    const answered = { ...formValues(asked), coffee_0: 'new' };
+    const renamed = await request('/add/manual', {
+      form: { ...answered, 'coffee.name': 'Secret Lot' },
+      cookie: me.cookie,
+    });
+    expect(await renamed.text()).toContain('Is “Secret Lot” one of these coffees?');
+    expect(count(db, 'bag')).toBe(6);
+    expect((await request('/add/manual', { form: answered, cookie: me.cookie })).status).toBe(303);
   });
 });
 

@@ -17,7 +17,10 @@ export const editRoutes = new Hono<Env>();
 
 const positive = (value: unknown) => (typeof value === 'string' && /^[1-9]\d{0,15}$/.test(value) ? Number(value) : 0);
 const bagIdOf = (c: Context<Env>) => positive(c.req.param('id'));
-const noAnswers: Answers = { roasters: {}, coffees: {}, private: undefined };
+const noAnswers: Answers = { roasters: {}, coffees: {}, private: {} };
+
+/** The names the roaster and coffee questions are about. */
+const askedAbout = (values: FormValues) => JSON.stringify([values['roaster.name'], values['coffee.name']]);
 
 editRoutes.get('/add/manual', (c) => {
   const accountId = requireAccount(c);
@@ -40,10 +43,14 @@ editRoutes.post('/add/manual', async (c) => {
   if (accountId instanceof Response) return accountId;
   const body = await c.req.parseBody();
   const values = readForm(body);
-  const answers = readAnswers(body);
+  // The names stay editable next to the questions about them; an answer about another name doesn't count.
+  const answers = typeof body.asked === 'string' && body.asked !== askedAbout(values) ? noAnswers : readAnswers(body);
   const from = positive(body.from);
   const start = from > 0 ? startingPoint(c.var.config.db, accountId, from) : undefined;
-  const result = addBag(c.var.config.db, accountId, formToBag(values), {
+  const bag = formToBag(values) as { personal: Record<string, unknown> };
+  // The box starts unticked, so leaving it that way doesn't say "publish": a bean the account keeps private still asks.
+  if (bag.personal.private === false) delete bag.personal.private;
+  const result = addBag(c.var.config.db, accountId, bag, {
     ...(answers.roasters[0] === undefined ? {} : { roasterChoice: answers.roasters[0] }),
     ...(answers.coffees[0] === undefined ? {} : { coffeeChoice: answers.coffees[0] }),
   });
@@ -269,7 +276,10 @@ function ManualPage(props: {
         <form method="post" action="/add/manual" class="card">
           {result?.status === 'invalid' && <FormErrors errors={result.errors} />}
           {result !== undefined && result.status !== 'invalid' && result.status !== 'preview' && (
-            <Outcome result={result} answers={props.answers} />
+            <>
+              <input type="hidden" name="asked" value={askedAbout(props.values)} />
+              <Outcome result={result} answers={props.answers} />
+            </>
           )}
           {props.from && <input type="hidden" name="from" value={String(props.fromId)} />}
           {props.from && (

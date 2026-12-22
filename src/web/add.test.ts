@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { addBag } from '../bag/manage.js';
-import { fixture, redeemed, setup } from './test-support.js';
+import { searchPool } from '../coffee/search.js';
+import { fixture, formValues, redeemed, setup } from './test-support.js';
 
 /** The fixture with only bag `index`, changed, as pasted text. */
 function pasteOf(index: number, change: (bag: Record<string, unknown>) => void = () => {}): string {
@@ -45,7 +46,10 @@ describe('pasting a bag', () => {
     expect(saved.status).toBe(303);
     expect(saved.headers.get('location')).toMatch(/^\/bags\/\d+$/);
 
-    await request('/add/save', { form: { json: pasteOf(1), private_set: 'yes', private: 'yes' }, cookie: me.cookie });
+    await request('/add/save', {
+      form: { json: pasteOf(1), private_was_0: 'no', private_0: 'yes' },
+      cookie: me.cookie,
+    });
     const owners = db.prepare('SELECT c.name, c.owner_account_id FROM coffee c ORDER BY c.id').all();
     expect(owners).toEqual([
       { name: 'Ethiopia Sasaba', owner_account_id: null },
@@ -109,6 +113,183 @@ describe('pasting a bag', () => {
     });
     expect(refused.status).toBe(404);
     expect((await request(action, { form: { field: 'is_admin', yours: '1' }, cookie: me.cookie })).status).toBe(404);
+  });
+});
+
+describe('keeping a bean private in a paste', () => {
+  /** A paste of new beans by Nord Kaffe, each with the given `personal.private`, or without `personal`. */
+  const pasteBeans = (...beans: [name: string, isPrivate?: boolean][]) =>
+    JSON.stringify({
+      ...fixture,
+      bags: beans.map(([name, isPrivate]) => ({
+        ...fixture.bags[0],
+        coffee: { ...fixture.bags[0].coffee, name },
+        ...(isPrivate === undefined ? {} : { personal: { private: isPrivate } }),
+      })),
+    });
+
+  /** Two accounts: `me` pastes, and `pool` is what the other one finds in the pool. */
+  async function pasting() {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const them = await redeemed(request, db);
+    const post = async (step: 'check' | 'save', form: Record<string, string>) => {
+      const response = await request(`/add/${step}`, { form, cookie: me.cookie });
+      return { status: response.status, html: await response.text() };
+    };
+    const pool = () => searchPool(db, them.accountId).map((coffee) => coffee.name);
+    return { db, me, post, pool };
+  }
+
+  const box = (index: number, ticked: boolean) =>
+    `<input type="checkbox" name="private_${index}" value="yes"${ticked ? ' checked=""' : ''}/>`;
+  const lockedBox = (index: number) =>
+    `<input type="checkbox" name="private_${index}" value="yes" checked="" disabled=""/>`;
+
+  test('a review of private and public bags has a box per bag, and saving it publishes only the public one', async () => {
+    const { post, pool } = await pasting();
+    const json = pasteBeans(['Secret Lot', true], ['Kenya Kii']);
+    const { html } = await post('check', { json });
+    expect(html).toContain('Secret Lot becomes a private coffee that only you see.');
+    // The review as the browser posts it, untouched.
+    expect((await post('save', formValues(html))).status).toBe(303);
+    expect(pool()).toEqual(['Kenya Kii']);
+
+    expect(html).toContain(box(0, true));
+    expect(html).toContain('<input type="hidden" name="private_was_0" value="yes"/>');
+    expect(html).toContain(box(1, false));
+    expect(html).toContain('<input type="hidden" name="private_was_1" value="no"/>');
+  });
+
+  test('changing one box changes that bag only', async () => {
+    const { post, pool } = await pasting();
+    const json = pasteBeans(['Secret Lot', true], ['Kenya Kii'], ['Peru Alto']);
+    const swapped = { json, private_was_0: 'yes', private_was_1: 'no', private_1: 'yes', private_was_2: 'no' };
+
+    // Checking again keeps the changes, next to what the JSON says.
+    const { html } = await post('check', swapped);
+    expect(html).toContain(box(0, false));
+    expect(html).toContain('<input type="hidden" name="private_was_0" value="yes"/>');
+    expect(html).toContain(box(1, true));
+    expect(html).toContain('<input type="hidden" name="private_was_1" value="no"/>');
+    expect(html).toContain(box(2, false));
+
+    expect((await post('save', swapped)).status).toBe(303);
+    expect(pool()).toEqual(['Peru Alto', 'Secret Lot']);
+  });
+
+  test('ticking one of two bags of a bean keeps both private, and the next review says so', async () => {
+    const { post, pool } = await pasting();
+    const { html } = await post('check', { json: pasteBeans(['Secret Lot'], ['Secret Lot']) });
+    const ticked = { ...formValues(html), private_0: 'yes' };
+
+    const again = (await post('check', ticked)).html;
+    expect(again).toContain(box(0, true));
+    expect(again).toContain(lockedBox(1));
+    expect(again).toContain('This bag shares a coffee you keep private, so it stays private too.');
+
+    expect((await post('save', ticked)).status).toBe(303);
+    expect(pool()).toEqual([]);
+  });
+
+  describe('when the JSON changed after the review', () => {
+    const notice = 'The JSON changed since you checked it';
+
+    test('Save shows a new review instead of saving, and a private bag pasted over a public one stays private', async () => {
+      const { db, post, pool } = await pasting();
+      const reviewed = formValues((await post('check', { json: pasteBeans(['Kenya Kii']) })).html);
+      const { status, html } = await post('save', { ...reviewed, json: pasteBeans(['Secret Lot', true]) });
+      expect(status).toBe(200);
+      expect(html).toContain(notice);
+      expect(html).toContain(box(0, true));
+      expect(bagCount(db)).toBe(0);
+
+      const saved = await post('save', formValues(html));
+      expect(saved.status).toBe(303);
+      expect(pool()).toEqual([]);
+    });
+
+    test('an untick for the old JSON is dropped, and a tick is kept', async () => {
+      const { post } = await pasting();
+      const reviewed = formValues((await post('check', { json: pasteBeans(['Kenya Kii', true], ['Peru Alto']) })).html);
+      const { private_0: _unticked, ...changed } = { ...reviewed, private_1: 'yes' } as Record<string, string>;
+      const { html } = await post('check', { ...changed, json: pasteBeans(['Secret Lot', true], ['Peru Bajo']) });
+      expect(html).toContain(box(0, true));
+      expect(html).toContain(box(1, true));
+    });
+
+    test('a tick survives JSON with an error in it', async () => {
+      const { post } = await pasting();
+      const reviewed = formValues((await post('check', { json: pasteBeans(['Kenya Kii']) })).html);
+      const broken = await post('save', { ...reviewed, private_0: 'yes', json: '{' });
+      expect(broken.status).toBe(400);
+      const { html } = await post('check', { ...formValues(broken.html), json: pasteBeans(['Kenya Kii']) });
+      expect(html).toContain(box(0, true));
+    });
+
+    test('"A new coffee" for the old JSON is dropped, so an own private bean still asks', async () => {
+      const { db, post, pool } = await pasting();
+      await post('save', { json: pasteBeans(['Secret Lot', true], ['Kenya Kii']) });
+      const asked = (await post('check', { json: pasteBeans(['Kenya Kii Lot 2']) })).html;
+      // On the question's own page, before any review.
+      const edited = await post('check', { ...formValues(asked), coffee_0: 'new', json: pasteBeans(['Secret Lot']) });
+      expect(edited.html).toContain('Is “Secret Lot” one of these coffees?');
+      const review = (await post('check', { ...formValues(asked), coffee_0: 'new' })).html;
+      expect(review).toContain('Kenya Kii Lot 2 is new to the pool.');
+
+      for (const step of ['check', 'save'] as const) {
+        const { html } = await post(step, { ...formValues(review), json: pasteBeans(['Secret Lot']) });
+        expect(html).toContain('Is “Secret Lot” one of these coffees?');
+      }
+      expect(bagCount(db)).toBe(2);
+      expect(pool()).toEqual(['Kenya Kii']);
+    });
+
+    test('an error that comes after "A new coffee" does not carry that answer to other JSON', async () => {
+      const { post } = await pasting();
+      await post('save', { json: pasteBeans(['Secret Lot', true], ['Kenya Kii']) });
+      // Roaster notes are checked last, so this document asks about its coffee before it turns out invalid.
+      const roaster_notes = [{ roaster: { name: 'Nobody Knows' }, note: 'x' }];
+      const json = JSON.stringify({ ...JSON.parse(pasteBeans(['Kenya Kii Lot 2'])), roaster_notes });
+      const asked = (await post('check', { json })).html;
+      const invalid = await post('check', { ...formValues(asked), coffee_0: 'new' });
+      expect(invalid.status).toBe(400);
+
+      const { html } = await post('check', { ...formValues(invalid.html), json: pasteBeans(['Secret Lot']) });
+      expect(html).toContain('Is “Secret Lot” one of these coffees?');
+    });
+
+    test('the line endings a browser gives a textarea are no change', async () => {
+      const { post } = await pasting();
+      const json = JSON.stringify(JSON.parse(pasteBeans(['Kenya Kii'])), null, 2);
+      const reviewed = formValues((await post('check', { json })).html);
+      expect((await post('save', { ...reviewed, json: json.replaceAll('\n', '\r\n') })).status).toBe(303);
+    });
+  });
+
+  test('buying a private bean again asks, and picking the private coffee keeps the new bag private', async () => {
+    const { db, me, post, pool } = await pasting();
+    await post('save', { json: pasteBeans(['Secret Lot', true]) });
+    const secret = Number(db.prepare("SELECT id FROM coffee WHERE name = 'Secret Lot'").get()?.id);
+    const json = pasteBeans(['Secret Lot']);
+
+    const asked = await post('check', { json });
+    expect(asked.html).toContain('Is “Secret Lot” one of these coffees?');
+    expect(asked.html).toContain(`name="coffee_0" value="${secret}"`);
+    expect(asked.html).toContain('in the pool, where every account sees it');
+
+    // The review shows the bag as private, and the pick decides that: its box can't be changed.
+    const answered = { json, coffee_0: String(secret) };
+    const { html } = await post('check', answered);
+    expect(html).toContain('Secret Lot is already one of your private coffees.');
+    expect(html).toContain(lockedBox(0));
+
+    expect((await post('save', formValues(html))).status).toBe(303);
+    expect(db.prepare('SELECT coffee_id FROM bag WHERE account_id = ?').all(me.accountId)).toEqual([
+      { coffee_id: secret },
+      { coffee_id: secret },
+    ]);
+    expect(pool()).toEqual([]);
   });
 });
 
@@ -234,17 +415,17 @@ describe('answers carried between steps', () => {
     const json = pasteOf(0, (bag) => (bag.roaster = { name: 'Nord Kaffee' }));
     const html = await (
       await request('/add/save', {
-        form: { json, roaster_0: '999', private_set: 'yes', private: 'yes' },
+        form: { json, roaster_0: '999', private_was_0: 'no', private_0: 'yes' },
         cookie: me.cookie,
       })
     ).text();
     expect(html).toContain('No registered roaster is called');
-    expect(html).toContain('<input type="hidden" name="private_set" value="yes"/>');
-    expect(html).toContain('<input type="hidden" name="private" value="yes"/>');
+    expect(html).toContain('<input type="hidden" name="private_was_0" value="no"/>');
+    expect(html).toContain('<input type="hidden" name="private_0" value="yes"/>');
 
     const nord = Number(db.prepare("SELECT id FROM roaster WHERE slug = 'nord-kaffe'").get()?.id);
     await request('/add/save', {
-      form: { json, roaster_0: String(nord), private_set: 'yes', private: 'yes' },
+      form: { json, roaster_0: String(nord), private_was_0: 'no', private_0: 'yes' },
       cookie: me.cookie,
     });
     expect(db.prepare('SELECT owner_account_id FROM coffee').all()).toEqual([{ owner_account_id: me.accountId }]);

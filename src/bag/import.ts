@@ -36,7 +36,10 @@ export interface BagPreview {
 
 export type CoffeeChoice = number | 'new';
 
-/** A question for the user: is this bean one of these close coffees, or a new one? Nothing is saved until answered. */
+/**
+ * A question for the user: is this bean one of these coffees, with a close name or privately theirs, or a new one in
+ * the pool? Nothing is saved until answered.
+ */
 export interface CoffeeQuestion {
   index: number;
   entered: string;
@@ -106,9 +109,15 @@ export function saveDocument(
   // Close matches come after the roasters, because they are looked for among the roaster's coffees.
   const targets: CoffeeTarget[] = [];
   const coffeeQuestions: CoffeeQuestion[] = [];
+  const beans = document.bags.map((bag, index) => `${resolved[index]?.roaster.id} ${coffeeNameKey(bag.coffee.name)}`);
+  const privateBeans = new Set(beans.filter((_, index) => document.bags[index]?.personal?.private));
   document.bags.forEach((bag, index) => {
     const { roaster } = resolved[index] as { roaster: Roaster };
-    const answer = resolveCoffee(db, accountId, bag, roaster.id, choices.coffees?.[index]);
+    // A bean that one bag here keeps private is private for its other bags too, unless they say `private: false`.
+    const answer =
+      bag.personal?.private === undefined && privateBeans.has(beans[index] as string)
+        ? 'private'
+        : resolveCoffee(db, accountId, bag, roaster.id, choices.coffees?.[index]);
     if (Array.isArray(answer)) coffeeQuestions.push({ index, entered: bag.coffee.name, candidates: answer });
     targets.push(Array.isArray(answer) ? undefined : answer);
   });
@@ -160,12 +169,14 @@ export function saveDocument(
   }
 }
 
-/** Where a bag's coffee goes: matched as usual, a new coffee, or a close coffee the user picked. */
-type CoffeeTarget = undefined | 'new' | CloseCoffee;
+/** Where a bag's coffee goes: matched as usual, a new coffee, the account's private one, or a coffee the user picked. */
+type CoffeeTarget = undefined | 'new' | 'private' | CloseCoffee;
 
 /**
- * For a published bean without an exact pool match, the close coffees to ask about, unless the user already picked
- * one of them or `new`. A private bean is only ever matched exactly, among the account's own coffees.
+ * For a published bean without an exact pool match, the coffees to ask about, unless the user already picked one of
+ * them or `new`: the close ones, and the account's own private coffee of the same name, because creating a pool coffee
+ * would publish a bean the user keeps private. An explicit `private: false` says to publish it, so only close names
+ * still ask. A private bean is only ever matched exactly, among the account's own coffees.
  */
 function resolveCoffee(
   db: DatabaseSync,
@@ -176,15 +187,21 @@ function resolveCoffee(
 ): CoffeeTarget | CloseCoffee[] {
   if (bag.personal?.private) return undefined;
   const nameKey = coffeeNameKey(bag.coffee.name);
-  const exact = db
-    .prepare('SELECT 1 FROM coffee WHERE owner_account_id IS NULL AND roaster_id = ? AND name_key = ?')
-    .get(roasterId, nameKey);
-  if (exact !== undefined) return undefined;
-  const candidates = closeCoffees(db, accountId, roasterId, nameKey);
+  const inPool =
+    db
+      .prepare('SELECT 1 FROM coffee WHERE owner_account_id IS NULL AND roaster_id = ? AND name_key = ?')
+      .get(roasterId, nameKey) !== undefined;
+  if (inPool && typeof choice !== 'number') return undefined;
+  const candidates = closeCoffees(db, accountId, roasterId, nameKey, {
+    ownSameName: bag.personal?.private !== false,
+  });
+  const picked = candidates.find((candidate) => candidate.id === choice);
+  // A private coffee the user picked keeps the bag, even when another account published the bean since the question.
+  if (inPool) return picked?.private ? picked : undefined;
   if (choice === 'new') return 'new';
   if (choice === undefined) return candidates.length > 0 ? candidates : undefined;
   // A stale or forged choice gets the question again.
-  return candidates.find((candidate) => candidate.id === choice) ?? candidates;
+  return picked ?? candidates;
 }
 
 export function resolveRoaster(
@@ -307,7 +324,7 @@ export class Saver {
    */
   coffee(bag: ContractBag, index: number, roasterId: number, target?: CoffeeTarget): number {
     let coffeeId: number;
-    if (bag.personal?.private) coffeeId = this.privateCoffee(bag, roasterId);
+    if (bag.personal?.private || target === 'private') coffeeId = this.privateCoffee(bag, roasterId);
     else if (target !== undefined && target !== 'new' && target.private) coffeeId = target.id;
     // 'new' skips the close matches but still takes an exact one, which an earlier bag of this paste may have created.
     else coffeeId = this.poolCoffee(bag, index, roasterId, target === 'new' ? undefined : target?.id);
