@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { type CloseCoffee, closeCoffees } from '../coffee/match.js';
+import { type CloseCoffee, closeCoffeeFinder, type FindCloseCoffees } from '../coffee/match.js';
 import { coffeeNameKey } from '../coffee/name-key.js';
 import {
   type BagFields,
@@ -73,7 +73,8 @@ export type ImportResult =
   | { status: 'saved'; bagIds: number[]; differences: Difference[] }
   | { status: 'preview'; bags: BagPreview[]; differences: Difference[] }
   | { status: 'needs_roaster'; bags: RoasterQuestion[] }
-  | { status: 'needs_coffee'; bags: CoffeeQuestion[] }
+  /** `left` is how many more bags have a question, when they are not all in `bags`. */
+  | { status: 'needs_coffee'; bags: CoffeeQuestion[]; left?: number }
   | { status: 'invalid'; errors: ContractError[] };
 
 /**
@@ -116,6 +117,7 @@ export function saveDocument(
   // Close matches come after the roasters, because they are looked for among the roaster's coffees.
   const targets: CoffeeTarget[] = [];
   const coffeeQuestions: CoffeeQuestion[] = [];
+  const findClose = closeCoffeeFinder(db, accountId);
   const beans = document.bags.map((bag, index) => `${resolved[index]?.roaster.id} ${coffeeNameKey(bag.coffee.name)}`);
   const privateBeans = new Set(beans.filter((_, index) => document.bags[index]?.personal?.private));
   document.bags.forEach((bag, index) => {
@@ -124,10 +126,14 @@ export function saveDocument(
     const answer =
       bag.personal?.private === undefined && privateBeans.has(beans[index] as string)
         ? 'private'
-        : resolveCoffee(db, accountId, bag, roaster.id, choices.coffees?.[index]);
+        : resolveCoffee(db, bag, roaster.id, choices.coffees?.[index], findClose);
     if (Array.isArray(answer)) coffeeQuestions.push({ index, entered: bag.coffee.name, candidates: answer });
     targets.push(Array.isArray(answer) ? undefined : answer);
   });
+  if (coffeeQuestions.length > maxQuestions) {
+    const left = coffeeQuestions.length - maxQuestions;
+    return { status: 'needs_coffee', bags: coffeeQuestions.slice(0, maxQuestions), left };
+  }
   if (coffeeQuestions.length > 0) return { status: 'needs_coffee', bags: coffeeQuestions };
 
   const notes = resolveRoasterNotes(db, document.roaster_notes ?? [], suggest);
@@ -187,10 +193,10 @@ type CoffeeTarget = undefined | 'new' | 'private' | CloseCoffee;
  */
 function resolveCoffee(
   db: DatabaseSync,
-  accountId: number,
   bag: ContractBag,
   roasterId: number,
   choice: CoffeeChoice | undefined,
+  findClose: FindCloseCoffees,
 ): CoffeeTarget | CloseCoffee[] {
   if (bag.personal?.private) return undefined;
   const nameKey = coffeeNameKey(bag.coffee.name);
@@ -199,16 +205,24 @@ function resolveCoffee(
       .prepare('SELECT 1 FROM coffee WHERE owner_account_id IS NULL AND roaster_id = ? AND name_key = ?')
       .get(roasterId, nameKey) !== undefined;
   if (inPool && typeof choice !== 'number') return undefined;
-  const candidates = closeCoffees(db, accountId, roasterId, nameKey, {
-    ownSameName: bag.personal?.private !== false,
-  });
+  const candidates = findClose(roasterId, nameKey, { ownSameName: bag.personal?.private !== false });
   const picked = candidates.find((candidate) => candidate.id === choice);
   // A private coffee the user picked keeps the bag, even when another account published the bean since the question.
   if (inPool) return picked?.private ? picked : undefined;
   if (choice === 'new') return 'new';
-  if (choice === undefined) return candidates.length > 0 ? candidates : undefined;
+  if (choice === undefined) return candidates.length > 0 ? toList(candidates) : undefined;
   // A stale or forged choice gets the question again.
-  return picked ?? candidates;
+  return picked ?? toList(candidates);
+}
+
+// With names of 500 characters, a page that asks this much is about 3 MB.
+const maxQuestions = 100;
+const maxCandidates = 50;
+
+/** The coffees to list in a question: 50 at most, and the account's own first when that leaves some out. */
+function toList(candidates: CloseCoffee[]): CloseCoffee[] {
+  if (candidates.length <= maxCandidates) return candidates;
+  return candidates.toSorted((a, b) => Number(b.private) - Number(a.private)).slice(0, maxCandidates);
 }
 
 export function resolveRoaster(
@@ -269,6 +283,9 @@ function resolveRoasterNotes(
   return errors.length > 0 ? { errors } : { resolved };
 }
 
+/** The text as SQLite's lower() gives it back: only A to Z in lowercase, and half a surrogate pair as U+FFFD. */
+const sqlLower = (text: string) => text.toWellFormed().replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+
 const bool = (value: boolean | null | undefined) => (value == null ? null : value ? 1 : 0);
 
 // The pool coffee's facts in the order they are compared, with how each is read from a pasted bag.
@@ -287,6 +304,7 @@ const scalarFacts: [column: string, read: (coffee: ContractBag['coffee']) => str
 /** The writes of one import or edit, scoped to one account. Runs inside the caller's transaction. */
 export class Saver {
   readonly differences: Difference[] = [];
+  private grinderIds: Map<string, number> | undefined;
 
   constructor(
     private readonly db: DatabaseSync,
@@ -301,17 +319,27 @@ export class Saver {
   grinder(enteredName: string | null, note?: string | null): number | null {
     const name = enteredName?.trim() ?? '';
     if (name === '') return null;
-    const existing = this.db
-      .prepare('SELECT id FROM grinder WHERE account_id = ? AND lower(trim(name)) = lower(?)')
-      .get(this.accountId, name);
+    this.grinderIds ??= this.readGrinderIds();
+    const key = sqlLower(name);
+    const existing = this.grinderIds.get(key);
     if (existing !== undefined) {
-      if (note != null) this.db.prepare('UPDATE grinder SET note = ? WHERE id = ?').run(note, Number(existing.id));
-      return Number(existing.id);
+      if (note != null) this.db.prepare('UPDATE grinder SET note = ? WHERE id = ?').run(note, existing);
+      return existing;
     }
     const created = this.db
       .prepare('INSERT INTO grinder (account_id, name, note) VALUES (?, ?, ?) RETURNING id')
       .get(this.accountId, name, note ?? null);
-    return Number(created?.id);
+    const id = Number(created?.id);
+    this.grinderIds.set(key, id);
+    return id;
+  }
+
+  /** The account's grinders by lowercase name, read once per save. Of two with the same name, the first one counts. */
+  private readGrinderIds(): Map<string, number> {
+    const rows = this.db
+      .prepare('SELECT id, lower(trim(name)) AS key FROM grinder WHERE account_id = ? ORDER BY id DESC')
+      .all(this.accountId);
+    return new Map(rows.map((row) => [String(row.key), Number(row.id)]));
   }
 
   /** Stores a spelling the user confirmed for a roaster, so the next paste resolves it without asking. */

@@ -18,6 +18,7 @@ const maxText = 500;
 const maxListItems = 20;
 const maxNotes = 500;
 const maxErrors = 100;
+const maxMessage = 300;
 
 const text = z.string().max(maxText, `At most ${maxText} characters`);
 const name = text.min(1, 'Must not be empty');
@@ -236,7 +237,9 @@ function check<T>(
   const result = schema.safeParse(input);
   if (result.success) return { ok: true, value: result.data };
   const { issues } = result.error;
-  const errors = issues.slice(0, maxErrors).map((issue) => ({ path: formatPath(issue.path), message: issue.message }));
+  const errors = issues
+    .slice(0, maxErrors)
+    .map((issue) => ({ path: formatPath(issue.path), message: shorten(issue.message) }));
   if (issues.length > maxErrors) {
     errors.push({ path: '', message: `These are the first ${maxErrors} of ${issues.length} errors` });
   }
@@ -251,6 +254,11 @@ export function bagsJsonSchema(): Record<string, unknown> {
     description: 'Generated from src/contract/bag-json.ts by pnpm contract:schema. Do not edit by hand.',
     ...z.toJSONSchema(bagsDocument(pasteLimits), { target: 'draft-2020-12', io: 'input' }),
   };
+}
+
+/** Cuts a long message: one for unknown fields names every one of them. */
+function shorten(message: string): string {
+  return message.length > maxMessage ? `${message.slice(0, maxMessage)}…` : message;
 }
 
 function formatPath(path: readonly PropertyKey[]): string {

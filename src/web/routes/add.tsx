@@ -114,6 +114,7 @@ addRoutes.post('/use-mine', async (c) => {
 addRoutes.post(
   '/import',
   signedInOnly,
+  multipartOnly,
   bodyLimit({
     maxSize: 5 * 1024 * 1024,
     onError: (c) => c.text('That file is larger than an export can be (4 MB).', 413),
@@ -169,6 +170,14 @@ addRoutes.post(
 async function signedInOnly(c: Context<Env>, next: Next) {
   const accountId = requireAccount(c);
   if (accountId instanceof Response) return accountId;
+  await next();
+}
+
+/** Takes file uploads only, since the import forms send nothing else. The type must be the only one in the header. */
+async function multipartOnly(c: Context<Env>, next: Next) {
+  if (!/^multipart\/form-data\s*;[^,]*$/i.test(c.req.header('content-type') ?? '')) {
+    return c.text('Send the export as a file upload.', 415);
+  }
   await next();
 }
 
@@ -244,7 +253,7 @@ const positive = (value: string | undefined) => (/^[1-9]\d{0,15}$/.test(value ??
 type Outcome =
   | { status: 'preview'; bags: BagPreview[]; differences: Difference[] }
   | { status: 'needs_roaster'; bags: RoasterQuestion[] }
-  | { status: 'needs_coffee'; bags: CoffeeQuestion[] }
+  | { status: 'needs_coffee'; bags: CoffeeQuestion[]; left?: number }
   | { status: 'invalid'; errors: ContractError[] };
 
 function AddPage(props: { admin: boolean; json: string; answers: Answers; result?: Outcome; changed?: boolean }) {
@@ -423,6 +432,11 @@ export function Outcome(props: { result: Outcome; answers: Answers }) {
             </label>
           </fieldset>
         ))}
+        {result.left !== undefined && (
+          <p class="muted small">
+            These are the first {result.bags.length} beans to check. The other {result.left} come after these.
+          </p>
+        )}
         <button class="button" type="submit">
           Use these coffees
         </button>

@@ -207,6 +207,14 @@ describe('parseBagsJson', () => {
     expect(errorsOf(document, exportLimits)).toHaveLength(100);
   });
 
+  test('cuts a long error message', () => {
+    const document = example();
+    for (let i = 0; i < 1000; i++) document[`unknown_${i}`] = 1;
+    const [error] = errorsOf(document);
+    expect(error?.message).toMatch(/^Unrecognized keys: "unknown_0".*…$/);
+    expect(error?.message.length).toBeLessThanOrEqual(301);
+  });
+
   test('a paste is at most 256 KB, checked before parsing', () => {
     const text = `${specExample}${' '.repeat(256 * 1024)}`;
     expect(parseBagsJson(text, pasteLimits)).toEqual({

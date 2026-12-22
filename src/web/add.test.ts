@@ -511,6 +511,47 @@ describe('the import’s own body limit', () => {
     expect(paste.status).toBe(413);
   });
 
+  test.each([
+    'application/x-www-form-urlencoded',
+    'multipart/form-data; boundary=x, application/x-www-form-urlencoded',
+  ])('takes a file upload only, not a body sent as %s', async (type) => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const response = await request('/import', {
+      form: { json: JSON.stringify(fixture) },
+      cookie: me.cookie,
+      headers: { 'Content-Type': type },
+    });
+    expect(response.status).toBe(415);
+    expect(Number(db.prepare('SELECT count(*) AS n FROM bag').get()?.n)).toBe(0);
+  });
+
+  test('asks about 100 coffees at a time, and keeps the answers already given', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    addBag(db, me.accountId, structuredClone(fixture.bags[0]));
+    const document = structuredClone(fixture);
+    document.bags = Array.from({ length: 150 }, (_, index) => {
+      const bag = structuredClone(fixture.bags[0]);
+      bag.coffee.name += ` Lot ${index}`;
+      return bag;
+    });
+    const send = async (from: number, to: number) => {
+      const multipart = new FormData();
+      multipart.set('json', JSON.stringify(document));
+      for (let index = from; index < to; index++) multipart.set(`coffee_${index}`, 'new');
+      return (await request('/import', { multipart, cookie: me.cookie })).text();
+    };
+    const first = await send(0, 0);
+    expect(first.match(/<fieldset/g)).toHaveLength(100);
+    expect(first).toContain('The other 50 come after these.');
+    const second = await send(0, 100);
+    expect(second.match(/<fieldset/g)).toHaveLength(50);
+    expect(second).toContain('<input type="hidden" name="coffee_99" value="new"/>');
+    expect(second).not.toContain('come after these');
+    expect(await send(0, 150)).toContain('150 bags were imported.');
+  });
+
   test('takes an export back from the page’s form, where the browser made each line break two characters', async () => {
     const { db, request } = setup();
     const me = await redeemed(request, db);

@@ -3,7 +3,7 @@ import type { CoffeeChoice, CoffeeQuestion, Difference } from '../bag/import.js'
 import { Saver } from '../bag/import.js';
 import type { ContractBag } from '../contract/bag-json.js';
 import { readCoffee } from './edit.js';
-import { closeCoffees } from './match.js';
+import { closeCoffeeFinder } from './match.js';
 
 export type MakePrivateResult =
   | { status: 'saved'; coffeeId: number; movedBags: number }
@@ -85,7 +85,7 @@ export function applyPublish(
     target = Number(exact.id);
   } else {
     // Only pool coffees: the bean is leaving the account's private coffees.
-    const candidates = closeCoffees(db, accountId, bag.roasterId, bag.nameKey).filter((c) => !c.private);
+    const candidates = closeCoffeeFinder(db, accountId)(bag.roasterId, bag.nameKey).filter((c) => !c.private);
     if (choice === 'new' || (choice === undefined && candidates.length === 0)) {
       target = null;
     } else if (choice === undefined) {
