@@ -19,7 +19,16 @@ import {
 } from '../../admin/admin.js';
 import type { ContractError } from '../../contract/bag-json.js';
 import { findRoasters, type Roaster } from '../../roaster/registry.js';
-import { CoffeeFormFields, coffeeToForm, FormErrors, type FormValues, formToBag, readForm } from '../bag-form.js';
+import {
+  CoffeeFormFields,
+  changedFacts,
+  coffeeToForm,
+  FormErrors,
+  type FormValues,
+  readForm,
+  readShown,
+  ShownFacts,
+} from '../bag-form.js';
 import { LiveRegion } from '../components.js';
 import { type Env, requireAccount } from '../context.js';
 import { fullDate, longDate } from '../format.js';
@@ -181,15 +190,22 @@ adminRoutes.get('/admin/coffees/:id', (c) => {
 
 adminRoutes.post('/admin/coffees/:id', async (c) => {
   const coffeeId = positive(c.req.param('id'));
-  const values = readForm(await c.req.parseBody());
-  const result = adminEditCoffee(c.var.config.db, adminOf(c), coffeeId, formToBag(values).coffee);
+  const body = await c.req.parseBody();
+  const coffee = adminCoffee(c.var.config.db, adminOf(c), coffeeId);
+  if (coffee.status !== 'found') return c.notFound();
+  const values = readForm(body);
+  const shown = readShown(body) ?? coffeeToForm(coffee.facts);
+  const facts = changedFacts(values, shown, coffee.facts);
+  const result = adminEditCoffee(c.var.config.db, adminOf(c), coffeeId, facts);
   if (result.status === 'not_admin' || result.status === 'not_found') return c.notFound();
   if (result.status === 'saved') return c.redirect(`/admin/coffees/${coffeeId}`, 303);
   const problem =
     result.status === 'invalid'
       ? { errors: result.errors.map((e) => ({ ...e, path: e.path === '' ? 'coffee' : `coffee.${e.path}` })) }
       : { message: 'Another pool coffee of this roaster has that name. Merge the two instead.' };
-  return coffeePage(c, coffeeId, { values, ...problem }, result.status === 'invalid' ? 400 : 409) ?? c.notFound();
+  return (
+    coffeePage(c, coffeeId, { values, shown, ...problem }, result.status === 'invalid' ? 400 : 409) ?? c.notFound()
+  );
 });
 
 adminRoutes.post('/admin/edits/:id/undo', async (c) => {
@@ -423,7 +439,7 @@ function RoastersPage(props: {
 function coffeePage(
   c: Context<Env>,
   coffeeId: number,
-  state: { values?: FormValues; errors?: ContractError[]; message?: string } = {},
+  state: { values?: FormValues; shown?: FormValues; errors?: ContractError[]; message?: string } = {},
   status: 200 | 400 | 409 = 200,
 ) {
   const db = c.var.config.db;
@@ -462,6 +478,7 @@ function coffeePage(
       <div class="split">
         <form method="post" action={`/admin/coffees/${coffee.coffeeId}`} class="card">
           {state.errors && <FormErrors errors={state.errors} />}
+          <ShownFacts shown={state.shown ?? coffeeToForm(coffee.facts)} />
           <CoffeeFormFields values={state.values ?? coffeeToForm(coffee.facts)} />
           <p class="muted small">Your edit is logged like anyone's, so it can be undone.</p>
           <button class="button" type="submit">

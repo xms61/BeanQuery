@@ -4,7 +4,7 @@ import { importBags } from '../bag/import.js';
 import { addBag } from '../bag/manage.js';
 import { parseBag, pasteLimits } from '../contract/bag-json.js';
 import { bagToForm, formToBag } from './bag-form.js';
-import { fixture, redeemed, setup } from './test-support.js';
+import { fixture, formValues, redeemed, setup } from './test-support.js';
 
 type Db = ReturnType<typeof setup>['db'];
 const count = (db: Db, table: string) => Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n);
@@ -196,6 +196,65 @@ describe('editing a bag', () => {
     ]);
   });
 
+  test('writes only the facts that were changed, so a fix someone else made meanwhile stays', async () => {
+    const { db, request, me } = await withBags();
+    const page = await (await request('/bags/1/edit', { cookie: me.cookie })).text();
+    db.exec("UPDATE coffee SET region = 'Guji, Uraga', altitude_min_m = 1900, altitude_max_m = 2100 WHERE id = 1");
+
+    const form = { ...formValues(page), lot: 'Lot 7', 'coffee.producer': 'Tsegay Hagos' };
+    expect((await request('/bags/1/edit', { form, cookie: me.cookie })).status).toBe(303);
+    expect(exportBags(db, me.accountId).bags[0]?.coffee).toMatchObject({
+      region: 'Guji, Uraga',
+      producer: 'Tsegay Hagos',
+      altitude: { min_m: 1900, max_m: 2100 },
+    });
+    expect(db.prepare('SELECT field FROM coffee_edit').all()).toEqual([{ field: 'producer' }]);
+    expect(db.prepare('SELECT lot FROM bag WHERE id = 1').get()).toEqual({ lot: 'Lot 7' });
+  });
+
+  test('keeps a variety or note that has a comma or a line break, unless its field was changed', async () => {
+    const { db, request, me } = await withBags();
+    db.exec("UPDATE coffee SET process_printed = 'Natural\nslow-dried', farm = NULL WHERE id = 1");
+    db.exec("UPDATE coffee_variety SET name = 'Heirloom, mixed' WHERE coffee_id = 1");
+    const facts = () => exportBags(db, me.accountId).bags[0]?.coffee;
+    const before = facts();
+
+    const page = await (await request('/bags/1/edit', { cookie: me.cookie })).text();
+    expect((await request('/bags/1/edit', { form: formValues(page), cookie: me.cookie })).status).toBe(303);
+    expect(facts()).toEqual(before);
+    expect(count(db, 'coffee_edit')).toBe(0);
+
+    const form = { ...formValues(page), 'coffee.varieties': 'Heirloom, Kurume' };
+    await request('/bags/1/edit', { form, cookie: me.cookie });
+    expect(facts()?.varieties).toEqual(['Heirloom', 'Kurume']);
+  });
+
+  test('still clears a fact, and keeps comparing with the first page after an error', async () => {
+    const { db, request, me } = await withBags();
+    const page = await (await request('/bags/1/edit', { cookie: me.cookie })).text();
+    const refused = await request('/bags/1/edit', {
+      form: { ...formValues(page), 'coffee.region': '', 'weight.grams': '0' },
+      cookie: me.cookie,
+    });
+    expect(refused.status).toBe(400);
+    db.exec("UPDATE coffee SET producer = 'Fixed Name' WHERE id = 1");
+
+    const form = { ...formValues(await refused.text()), 'weight.grams': '250' };
+    expect((await request('/bags/1/edit', { form, cookie: me.cookie })).status).toBe(303);
+    expect(exportBags(db, me.accountId).bags[0]?.coffee).toMatchObject({ region: null, producer: 'Fixed Name' });
+  });
+
+  test('changing one altitude bound writes both as the form showed them', async () => {
+    const { db, request, me } = await withBags();
+    db.exec('UPDATE coffee SET altitude_min_m = 1800, altitude_max_m = 2000 WHERE id = 1');
+    const page = await (await request('/bags/1/edit', { cookie: me.cookie })).text();
+    db.exec('UPDATE coffee SET altitude_min_m = 1950 WHERE id = 1');
+    // Next to the bound someone else set meanwhile, 1900 would be refused for a reason the form doesn't show.
+    const form = { ...formValues(page), 'coffee.altitude.max_m': '1900' };
+    expect((await request('/bags/1/edit', { form, cookie: me.cookie })).status).toBe(303);
+    expect(exportBags(db, me.accountId).bags[0]?.coffee.altitude).toMatchObject({ min_m: 1800, max_m: 1900 });
+  });
+
   test('a rename onto another coffee of the roaster saves nothing and offers to move the bag there', async () => {
     const { db, request, me } = await withBags();
     const form = editForm(db, me.accountId, 0, { lot: 'Lot 7', 'coffee.name': 'Peru La Danta' });
@@ -254,6 +313,15 @@ describe('pasting onto a bag', () => {
 });
 
 describe('the rating and notes', () => {
+  test('take 500 characters with line breaks, which a browser counts as one character and posts as two', async () => {
+    const { db, request, me } = await withBags();
+    const note = `${'x'.repeat(98)}\n\n`.repeat(5).trim().padEnd(500, 'y');
+    expect(note).toHaveLength(500);
+    const form = { 'personal.note': note.replaceAll('\n', '\r\n') };
+    expect((await request('/bags/1/verdict', { form, cookie: me.cookie })).status).toBe(303);
+    expect(db.prepare('SELECT note FROM bag WHERE id = 1').get()).toEqual({ note });
+  });
+
   test('are saved from the bag page, and a rating off the half steps is refused', async () => {
     const { db, request, me } = await withBags();
     const saved = await request('/bags/1/verdict', {
@@ -269,9 +337,15 @@ describe('the rating and notes', () => {
     });
     expect(await (await request('/bags/1', { cookie: me.cookie })).text()).toContain('Bright</textarea>');
 
-    const refused = await request('/bags/1/verdict', { form: { 'personal.rating': '4.2' }, cookie: me.cookie });
+    const typed = { 'personal.rating': '4.2', 'personal.rebuy': 'no', 'personal.note': 'Typed at length' };
+    const refused = await request('/bags/1/verdict', { form: typed, cookie: me.cookie });
     expect(refused.status).toBe(400);
-    expect(await refused.text()).toContain('<strong>Rating:</strong>');
+    const html = await refused.text();
+    expect(html).toContain('<strong>Rating:</strong>');
+    // The form comes back as typed, so nothing has to be written again.
+    expect(html).toContain('<form method="post" action="/bags/1/verdict"');
+    expect(html).toContain('Typed at length</textarea>');
+    expect(html).toMatch(/<option value="no" selected[^>]*>No/);
     const other = await redeemed(request, db);
     expect((await request('/bags/1/verdict', { form: { 'personal.rating': '1' }, cookie: other.cookie })).status).toBe(
       404,
