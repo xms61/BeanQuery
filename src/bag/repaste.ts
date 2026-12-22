@@ -70,7 +70,7 @@ export function repasteBag(
   // After publishing, a paste that still names the same coffee stays on the coffee the move chose, which may be a
   // close match the user picked under another name.
   let published: CloseCoffee | undefined;
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     if (isPrivate !== wasPrivate) {
       const moved = isPrivate

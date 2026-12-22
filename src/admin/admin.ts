@@ -363,7 +363,7 @@ function inPool(db: DatabaseSync, coffeeId: number): boolean {
 
 /** Runs the work in a transaction, kept only when it succeeded. */
 function inTransaction<T extends { status: string }>(db: DatabaseSync, work: () => T): T {
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const result = work();
     db.exec(['saved', 'merged', 'deleted'].includes(result.status) ? 'COMMIT' : 'ROLLBACK');

@@ -43,7 +43,7 @@ const listFacts = [
 export function editCoffee(db: DatabaseSync, accountId: number, coffeeId: number, input: unknown): CoffeeEditResult {
   const parsed = parseCoffee(input);
   if (!parsed.ok) return { status: 'invalid', errors: parsed.errors };
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const result = applyCoffeeEdit(db, accountId, coffeeId, parsed.value);
     db.exec(result.status === 'saved' ? 'COMMIT' : 'ROLLBACK');

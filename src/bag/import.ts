@@ -121,7 +121,7 @@ export function saveDocument(
   const save = new Saver(db, accountId, source);
   // Coffees with a higher id than this were created by this save, which the preview reports as new.
   const lastCoffee = Number(db.prepare('SELECT coalesce(max(id), 0) AS id FROM coffee').get()?.id);
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     for (const grinder of document.grinders ?? []) save.grinder(grinder.name, grinder.note);
     const bagIds = document.bags.map((bag, index) => {

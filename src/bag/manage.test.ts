@@ -1,5 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 import { describe, expect, test } from 'vitest';
 import { pasteLimits } from '../contract/bag-json.js';
 import { migrate } from '../db/migrate.js';
@@ -13,8 +16,8 @@ const fixture = JSON.parse(
   readFileSync(new URL('../contract/fixtures/owner-bags-2026-10-12.json', import.meta.url), 'utf8'),
 );
 
-function seeded(): DatabaseSync {
-  const db = openDatabase(':memory:');
+function seeded(path = ':memory:'): DatabaseSync {
+  const db = openDatabase(path);
   migrate(db);
   importRoasters(db, [
     { slug: 'nord-kaffe', name: 'Nord Kaffe', otherNames: [] },
@@ -311,5 +314,48 @@ describe('deleteBag', () => {
     expect(deleteBag(db, 2, 1)).toBe(false);
     expect(bagCount(db)).toBe(5);
     db.close();
+  });
+});
+
+describe('while another process writes', () => {
+  /** Runs `write` while another thread holds the write lock, which it gives up after a moment, as a nightly job does. */
+  async function whileLocked(write: (db: DatabaseSync) => void) {
+    const folder = mkdtempSync(join(tmpdir(), 'beanquery-lock-'));
+    const path = join(folder, 'beanquery.db');
+    const db = seeded(path);
+    const job = new Worker(
+      `const { DatabaseSync } = require('node:sqlite');
+      const { parentPort, workerData } = require('node:worker_threads');
+      const db = new DatabaseSync(workerData);
+      db.exec("BEGIN IMMEDIATE; UPDATE account SET last_seen_on = '2026-10-13' WHERE id = 2");
+      parentPort.postMessage('locked');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      db.exec('COMMIT');
+      db.close();`,
+      { eval: true, workerData: path },
+    );
+    const ended = new Promise((resolve) => job.once('exit', resolve));
+    try {
+      await new Promise((resolve, reject) => job.once('message', resolve).once('error', reject));
+      write(db);
+    } finally {
+      await ended;
+      db.close();
+      rmSync(folder, { recursive: true });
+    }
+  }
+
+  test('adding a bag waits its turn', async () => {
+    await whileLocked((db) => {
+      expect(addBag(db, 1, typedBag()).status).toBe('saved');
+    });
+  });
+
+  test('editing a bag and its coffee waits its turn', async () => {
+    await whileLocked((db) => {
+      const input = editInput(0);
+      input.coffee.farm = 'Sasaba Station';
+      expect(saveBagEdit(db, 1, 1, input).status).toBe('saved');
+    });
   });
 });

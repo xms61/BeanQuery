@@ -73,7 +73,7 @@ export function redeemInvite(
 ): { status: 'redeemed'; accountId: number; accountNumber: string } | { status: 'invalid' } {
   const code = normalizeCode(enteredCode, INVITE_LENGTH);
   if (code === null) return { status: 'invalid' };
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const used = db
       .prepare('DELETE FROM invite WHERE code_hash = ? AND expires_on >= ?')
