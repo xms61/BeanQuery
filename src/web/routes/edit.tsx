@@ -232,7 +232,9 @@ editRoutes.post('/bags/:id/verdict', async (c) => {
   if (result.status === 'saved') return c.redirect(`/bags/${bagId}#rating`, 303);
   return c.html(
     <AppPage title="Your rating" section="library" admin={c.var.admin}>
-      <h1>Your rating</h1>
+      <div class="page-head">
+        <h1>Your rating</h1>
+      </div>
       <form method="post" action={`/bags/${bagId}/verdict`} class="card verdict">
         <FormErrors errors={result.errors} />
         <VerdictFields values={values} />
