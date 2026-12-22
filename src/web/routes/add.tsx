@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { type Context, Hono, type Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { BagPreview, CoffeeChoice, CoffeeQuestion, Difference, RoasterQuestion } from '../../bag/import.js';
-import { importBags } from '../../bag/import.js';
+import { importBags, maxListed } from '../../bag/import.js';
 import { coffeeOfBag, type PastedFact, stillDiffering, useMine } from '../../coffee/edit.js';
 import {
   type ContractBag,
@@ -122,7 +122,9 @@ addRoutes.post(
     const accountId = requireAccount(c);
     if (accountId instanceof Response) return accountId;
     const body = await c.req.parseBody();
-    const json = body.file instanceof File ? await body.file.text() : typeof body.json === 'string' ? body.json : '';
+    // From the page's own form, each line break comes back as CRLF, which could take the export past its limit.
+    const sentBack = typeof body.json === 'string' ? body.json.replaceAll('\r\n', '\n') : '';
+    const json = body.file instanceof File ? await body.file.text() : sentBack;
     const answers = readAnswers(body);
     const result = importBags(c.var.config.db, accountId, json, {
       limits: exportLimits,
@@ -571,9 +573,6 @@ function shown(value: string | null): string {
 }
 
 const altitudeBounds = ['altitude_min_m', 'altitude_max_m'];
-
-/** The most facts a "Use mine" page lists and takes back. One can be 10 KB of notes, which the page writes out thrice. */
-const maxListed = 100;
 
 /** Whether two differences side by side are the two altitude bounds of one bag. */
 const isPair = (min: Difference | undefined, max: Difference | undefined) =>

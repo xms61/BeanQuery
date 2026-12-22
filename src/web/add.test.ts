@@ -495,7 +495,7 @@ describe('importing an export', () => {
 });
 
 describe('the import’s own body limit', () => {
-  test('takes a file over the app’s 1 MB form limit, and refuses one over 21 MB', async () => {
+  test('takes a file over the app’s 1 MB form limit, and refuses one over 5 MB', async () => {
     const { db, request } = setup();
     const me = await redeemed(request, db);
     const upload = (bytes: number) => {
@@ -505,10 +505,19 @@ describe('the import’s own body limit', () => {
     };
     // Past the limit but not JSON: the contract check answers, not the size limit.
     expect((await upload(2 * 1024 * 1024)).status).toBe(400);
-    expect((await upload(22 * 1024 * 1024)).status).toBe(413);
+    expect((await upload(6 * 1024 * 1024)).status).toBe(413);
     // Other forms keep the 1 MB limit.
     const paste = await request('/add/check', { form: { json: 'x'.repeat(1024 * 1024) }, cookie: me.cookie });
     expect(paste.status).toBe(413);
+  });
+
+  test('takes an export back from the page’s form, where the browser made each line break two characters', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const form = new FormData();
+    form.set('json', JSON.stringify(fixture) + '\r\n'.repeat(2.2 * 1024 * 1024));
+    const response = await request('/import', { multipart: form, cookie: me.cookie });
+    expect([response.status, (await response.text()).includes('5 bags were imported.')]).toEqual([200, true]);
   });
 
   test('sends a visitor who isn’t signed in to the sign-in page without reading the body', async () => {

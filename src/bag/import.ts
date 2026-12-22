@@ -55,7 +55,13 @@ export interface RoasterQuestion {
   candidates: Roaster[];
 }
 
-/** A pool coffee's value that differs from the pasted one. The pool keeps its value until the user picks theirs. */
+/** How many differing facts keep their values. A pool coffee's can be 10 KB, which every bag on it would repeat. */
+export const maxListed = 100;
+
+/**
+ * A pool coffee's value that differs from the pasted one. The pool keeps its value until the user picks theirs. Past
+ * the first `maxListed` of an import, both values are null: those are only counted.
+ */
 export interface Difference {
   index: number;
   field: string;
@@ -388,12 +394,7 @@ export class Saver {
     }
     const decaf = bag.coffee.decaf ? 1 : 0;
     if (Number(existing.decaf) !== decaf) {
-      this.differences.push({
-        index,
-        field: 'decaf',
-        pool: String(existing.decaf === 1),
-        yours: String(bag.coffee.decaf),
-      });
+      this.differ(index, 'decaf', String(existing.decaf === 1), String(bag.coffee.decaf));
     }
     this.compareList(index, coffeeId, 'varieties', 'coffee_variety', 'name', bag.coffee.varieties);
     this.compareList(index, coffeeId, 'tasting_notes', 'coffee_tasting_note', 'note', bag.coffee.tasting_notes);
@@ -413,7 +414,7 @@ export class Saver {
       this.db.prepare(`UPDATE coffee SET ${field} = ? WHERE id = ?`).run(yours, coffeeId);
       this.logEdit(coffeeId, field, null, String(yours));
     } else {
-      this.differences.push({ index, field, pool: String(pool), yours: String(yours) });
+      this.differ(index, field, String(pool), String(yours));
     }
   }
 
@@ -427,8 +428,13 @@ export class Saver {
       this.insertList(coffeeId, table, column, yours);
       this.logEdit(coffeeId, field, null, JSON.stringify(yours));
     } else {
-      this.differences.push({ index, field, pool: JSON.stringify(pool), yours: JSON.stringify(yours) });
+      this.differ(index, field, JSON.stringify(pool), JSON.stringify(yours));
     }
+  }
+
+  private differ(index: number, field: string, pool: string, yours: string) {
+    const values = this.differences.length < maxListed ? { pool, yours } : { pool: null, yours: null };
+    this.differences.push({ index, field, ...values });
   }
 
   private logEdit(coffeeId: number, field: string, oldValue: string | null, newValue: string) {

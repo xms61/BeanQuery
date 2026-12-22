@@ -405,6 +405,21 @@ describe('importBags', () => {
       db.close();
     });
 
+    test('keeps the values of the first 100 facts that differ, and only counts the others', () => {
+      const db = seeded();
+      const doc = document();
+      doc.bags = [doc.bags[0]];
+      paste(db, 2, doc);
+      const differing = { ...doc.bags[0].coffee, region: 'Elsewhere', tasting_notes: ['Other'] };
+      doc.bags = Array.from({ length: 60 }, () => ({ ...doc.bags[0], coffee: differing }));
+      const result = importBags(db, 1, JSON.stringify(doc), { limits: exportLimits });
+      const { differences } = result as { differences: { field: string; pool: string | null; yours: string | null }[] };
+      expect(differences).toHaveLength(120);
+      expect(differences.slice(0, 100).every(({ pool, yours }) => pool !== null && yours !== null)).toBe(true);
+      expect(differences.slice(100).every(({ pool, yours }) => pool === null && yours === null)).toBe(true);
+      expect(differences[119]?.field).toBe('tasting_notes');
+    });
+
     test('stays fast when an export names hundreds of unknown roasters', () => {
       const db = seeded();
       const listed = Array.from({ length: 9000 }, (_, i) => ({ slug: `nord-${i}`, name: `Nord ${i}`, otherNames: [] }));
