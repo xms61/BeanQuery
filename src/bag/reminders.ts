@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { daysBetween } from './library.js';
 
 export interface Reminder {
   bagId: number;
@@ -79,8 +80,4 @@ export function dismissMidPeak(db: DatabaseSync, accountId: number, bagId: numbe
 function addDays(date: string, days: number): string {
   const time = Date.parse(`${date}T00:00:00Z`);
   return Number.isNaN(time) ? '' : new Date(time + days * 86_400_000).toISOString().slice(0, 10);
-}
-
-function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }

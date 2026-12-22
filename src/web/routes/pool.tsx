@@ -5,7 +5,7 @@ import { listRoasters, type RoasterFilter, type RoasterRow, roasterFor, setRoast
 import { postedText } from '../bag-form.js';
 import { LiveRegion, RatingBeans } from '../components.js';
 import { type Env, requireAccount } from '../context.js';
-import { origin, processLabel, shortDate } from '../format.js';
+import { altitudeText, origin, processLabel, shortDate } from '../format.js';
 import { AppPage } from '../layout.js';
 
 /** The pool and a coffee's page, the roasters with the account's private notes, and the account's gear. */
@@ -170,7 +170,7 @@ poolRoutes.get('/pool/:id', (c) => {
                 label="Process"
                 value={facts.process.printed ?? (facts.process.category && processLabel(facts.process.category))}
               />
-              <Fact label="Altitude" value={facts.altitude.printed} />
+              <Fact label="Altitude" value={altitudeText(facts.altitude)} />
               <Fact label="Roaster’s notes" value={facts.tasting_notes.join(', ')} />
             </tbody>
           </table>

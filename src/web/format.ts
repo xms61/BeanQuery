@@ -1,8 +1,15 @@
 import type { Phase } from '../bag/library.js';
+import type { ContractBag } from '../contract/bag-json.js';
 
-/** Calendar dates as YYYY-MM-DD, worked out in UTC so no time zone or DST shift moves a day. */
-export function addDays(date: string, days: number): string {
-  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+const lastDate = Date.parse('9999-12-31T00:00:00Z');
+
+/**
+ * A YYYY-MM-DD date some days on, worked out in UTC so no time zone or DST shift moves a day. Null past the year 9999:
+ * a plan can hold any whole number of days.
+ */
+function addDays(date: string, days: number): string | null {
+  const time = Date.parse(`${date}T00:00:00Z`) + days * 86_400_000;
+  return time > lastDate ? null : new Date(time).toISOString().slice(0, 10);
 }
 
 const format = (date: string, options: Intl.DateTimeFormatOptions) =>
@@ -25,8 +32,17 @@ export const monthLabel = (month: string) => format(`${month}-01`, { month: 'sho
 export const money = (cents: number, currency: string) =>
   new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(cents / 100);
 
-/** A day of the plan, as "+19"; day 0 is "day 0". */
-export const dayLabel = (day: number) => (day === 0 ? 'day 0' : `${day > 0 ? '+' : ''}${day}`);
+/** A day of the plan with its sign, as "+19", to go after the word "day". */
+export const dayNumber = (day: number) => `${day > 0 ? '+' : ''}${day}`;
+
+/** A day of the plan on its own, as "+19"; day 0 is "day 0". */
+export const dayLabel = (day: number) => (day === 0 ? 'day 0' : dayNumber(day));
+
+/** The date of a day of the plan, as "25 Sep" or as `show` writes it; "far off" when it is past the year 9999. */
+export function planDate(roastDate: string, day: number, show: (date: string) => string = shortDate): string {
+  const date = addDays(roastDate, day);
+  return date === null ? 'far off' : show(date);
+}
 
 /** A window of plan days, as "+28 to +30", or "+12" when it is one day. */
 export const dayRange = (window: { from: number; to: number }) =>
@@ -36,10 +52,10 @@ export const dayRange = (window: { from: number; to: number }) =>
 export function dateRange(roastDate: string, from: number, to: number): string {
   const start = addDays(roastDate, from);
   const end = addDays(roastDate, to);
-  if (start === end) return shortDate(start);
-  return start.slice(0, 7) === end.slice(0, 7)
+  if (start === end) return planDate(roastDate, from);
+  return start !== null && start.slice(0, 7) === end?.slice(0, 7)
     ? `${format(start, { day: 'numeric' })} to ${shortDate(end)}`
-    : `${shortDate(start)} to ${shortDate(end)}`;
+    : `${planDate(roastDate, from)} to ${planDate(roastDate, to)}`;
 }
 
 export const phaseLabels: Record<Phase, string> = {
@@ -53,6 +69,12 @@ export const phaseLabels: Record<Phase, string> = {
 };
 
 export const processLabel = (process: string) => process.charAt(0).toUpperCase() + process.slice(1);
+
+/** An altitude as the bag prints it, else its range, as "1900 to 2100 m". Null when the bag gives neither. */
+export function altitudeText({ printed, min_m, max_m }: ContractBag['coffee']['altitude']): string | null {
+  if (printed !== null || min_m === null || max_m === null) return printed;
+  return min_m === max_m ? `${min_m} m` : `${min_m} to ${max_m} m`;
+}
 
 /** "Kenya, Nyeri" */
 export const origin = (country: string | null, region: string | null) =>

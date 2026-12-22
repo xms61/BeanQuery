@@ -143,6 +143,41 @@ describe('a bag’s page', () => {
     expect((await request(`/bags/${id}`)).status).toBe(303);
   });
 
+  test('shows an altitude entered only as a range, here and in the pool', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const id = bag(db, me.accountId, 0, '2026-09-01', (b) => {
+      (b.coffee as Record<string, unknown>).altitude = { printed: null, min_m: 1900, max_m: 2100 };
+    });
+    for (const path of [`/bags/${id}`, '/pool/1']) {
+      const html = await (await request(path, { cookie: me.cookie })).text();
+      expect([path, /<th>Altitude<\/th><td[^>]*>([^<]*)/.exec(html)?.[1]]).toEqual([path, '1900 to 2100 m']);
+    }
+  });
+
+  test('says "Day 0" on the roast day', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const id = bag(db, me.accountId, 0, '2026-10-12');
+    const page = await (await request(`/bags/${id}`, { cookie: me.cookie })).text();
+    const list = await (await request('/', { cookie: me.cookie })).text();
+    expect(page).toContain('Day 0. Keep sealed.');
+    expect(list).toContain('>day 0<');
+    expect(page + list).not.toMatch(/day day/i);
+  });
+
+  test('opens a bag whose plan runs past the last date there is', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const id = bag(db, me.accountId, 0, '2026-09-01', (b) => {
+      const far = 900_000_000;
+      b.plan = { ...structuredClone(plan), rest: { from: 28, to: far }, peak: { from: 30, to: far } };
+    });
+    const response = await request(`/bags/${id}`, { cookie: me.cookie });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('In peak until far off.');
+  });
+
   test('says when a frozen bag was frozen, not that it is past its peak', async () => {
     const { db, clock, request } = setup();
     const me = await redeemed(request, db);

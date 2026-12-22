@@ -32,6 +32,16 @@ describe('pasting a bag', () => {
     expect(bagCount(db)).toBe(0);
   });
 
+  test('shows an altitude the paste gives only as a range', async () => {
+    const { db, request } = setup();
+    const me = await redeemed(request, db);
+    const bag = structuredClone(fixture.bags[0]);
+    bag.coffee.altitude = { printed: null, min_m: 1900, max_m: 2100 };
+    const form = { json: JSON.stringify({ ...fixture, bags: [bag] }) };
+    const html = await (await request('/add/check', { cookie: me.cookie, form })).text();
+    expect(/<th>Altitude<\/th><td[^>]*>([^<]*)/.exec(html)?.[1]).toBe('1900 to 2100 m');
+  });
+
   test('names the fields that break the contract', async () => {
     const { db, request } = setup();
     const me = await redeemed(request, db);

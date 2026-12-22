@@ -12,7 +12,7 @@ import {
 } from '../../contract/bag-json.js';
 import { AddTabs } from '../components.js';
 import { type Env, requireAccount } from '../context.js';
-import { origin, processLabel } from '../format.js';
+import { altitudeText, origin, processLabel } from '../format.js';
 import { AppPage } from '../layout.js';
 
 /** Adding bags by pasting JSON (check, answer questions, save), "Use mine", and importing an export file. */
@@ -434,7 +434,7 @@ function BagSummary(props: { bag: ContractBag; preview: BagPreview | undefined }
               bag.coffee.process.printed ?? (bag.coffee.process.category && processLabel(bag.coffee.process.category))
             }
           />
-          <Row label="Altitude" value={bag.coffee.altitude.printed} />
+          <Row label="Altitude" value={altitudeText(bag.coffee.altitude)} />
           <Row label="Roaster's notes" value={bag.coffee.tasting_notes.join(', ')} />
           <Row label="Harvest" value={bag.harvest} />
         </tbody>
