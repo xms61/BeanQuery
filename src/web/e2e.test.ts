@@ -20,10 +20,10 @@ describe('end to end', () => {
     const bagIds: number[] = [];
     for (const [index, bag] of fixture.bags.entries()) {
       const json = JSON.stringify({ ...fixture, bags: [bag] });
-      const review = await request('/add/check', { form: { json }, cookie });
-      expect(await review.text()).toContain('Valid beanquery.bags/v1 with 1 bag');
-      const answers = index === 1 ? { private_set: 'yes', private: 'yes' } : { private_set: 'yes' };
-      const saved = await request('/add/save', { form: { json, ...answers }, cookie });
+      const review = await (await request('/add/check', { form: { json }, cookie })).text();
+      expect(review).toContain('Valid beanquery.bags/v1 with 1 bag');
+      const tick = index === 1 ? { private_0: 'yes' } : {};
+      const saved = await request('/add/save', { form: { ...formValues(review), ...tick }, cookie });
       expect(saved.status).toBe(303);
       bagIds.push(Number(/\/bags\/(\d+)$/.exec(saved.headers.get('location') ?? '')?.[1]));
     }

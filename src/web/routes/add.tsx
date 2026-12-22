@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { type Context, Hono, type Next } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { BagPreview, CoffeeChoice, CoffeeQuestion, Difference, RoasterQuestion } from '../../bag/import.js';
@@ -18,17 +19,20 @@ import { AppPage } from '../layout.js';
 /** Adding bags by pasting JSON (check, answer questions, save), "Use mine", and importing an export file. */
 export const addRoutes = new Hono<Env>();
 
-/** The answers a form carries: roaster and coffee picks by bag index, and the private tick, if the review set it. */
+/**
+ * The answers a form carries, by bag index: roaster and coffee picks, and the "Keep this bean private" boxes the user
+ * changed. A box left as it was is not here, so the pasted JSON's own `personal.private` stands.
+ */
 export interface Answers {
   roasters: Record<number, number>;
   coffees: Record<number, CoffeeChoice>;
-  private: boolean | undefined;
+  private: Record<number, boolean>;
 }
 
 addRoutes.get('/add', (c) => {
   const accountId = requireAccount(c);
   if (accountId instanceof Response) return accountId;
-  return c.html(<AddPage admin={c.var.admin} json="" answers={{ roasters: {}, coffees: {}, private: undefined }} />);
+  return c.html(<AddPage admin={c.var.admin} json="" answers={{ roasters: {}, coffees: {}, private: {} }} />);
 });
 
 for (const step of ['check', 'save'] as const) {
@@ -37,12 +41,14 @@ for (const step of ['check', 'save'] as const) {
     if (accountId instanceof Response) return accountId;
     const body = await c.req.parseBody();
     const json = typeof body.json === 'string' ? body.json : '';
-    const answers = readAnswers(body);
+    // The JSON stays editable next to the answers. Other JSON than they were given for gets a new review, never a save.
+    const changed = typeof body.checked === 'string' && body.checked !== digest(json);
+    const answers = changed ? ticksOnly(readAnswers(body)) : readAnswers(body);
     const result = importBags(c.var.config.db, accountId, withPrivate(json, answers.private), {
       limits: pasteLimits,
       roasterChoices: answers.roasters,
       coffeeChoices: answers.coffees,
-      preview: step === 'check',
+      preview: step === 'check' || changed,
     });
     if (result.status === 'saved') {
       if (result.differences.length === 0) {
@@ -51,7 +57,7 @@ for (const step of ['check', 'save'] as const) {
       return c.html(<SavedPage admin={c.var.admin} bagIds={result.bagIds} differences={result.differences} />);
     }
     return c.html(
-      <AddPage admin={c.var.admin} json={json} answers={answers} result={result} />,
+      <AddPage admin={c.var.admin} json={json} answers={answers} result={result} changed={changed} />,
       result.status === 'invalid' ? 400 : 200,
     );
   });
@@ -162,20 +168,26 @@ async function signedInOnly(c: Context<Env>, next: Next) {
   await next();
 }
 
-/** Reads `roaster_<index>`, `coffee_<index>` and `private` from a posted form. */
+/**
+ * Reads `roaster_<index>`, `coffee_<index>` and `private_<index>` from a posted form. `private_was_<index>` says how the
+ * JSON has that bag, because a browser doesn't post an unticked box: only a box that differs from it is an answer.
+ */
 export function readAnswers(body: Record<string, unknown>): Answers {
-  const answers: Answers = { roasters: {}, coffees: {}, private: undefined };
+  const answers: Answers = { roasters: {}, coffees: {}, private: {} };
   for (const [key, value] of Object.entries(body)) {
     if (typeof value !== 'string') continue;
-    const match = /^(roaster|coffee)_(\d{1,4})$/.exec(key);
+    const match = /^(roaster|coffee|private_was)_(\d{1,4})$/.exec(key);
     if (match === null) continue;
     const index = Number(match[2]);
     if (match[1] === 'roaster' && /^[1-9]\d{0,15}$/.test(value)) answers.roasters[index] = Number(value);
     if (match[1] === 'coffee' && (value === 'new' || /^[1-9]\d{0,15}$/.test(value))) {
       answers.coffees[index] = value === 'new' ? 'new' : Number(value);
     }
+    if (match[1] === 'private_was') {
+      const isPrivate = body[`private_${match[2]}`] === 'yes';
+      if (isPrivate !== (value === 'yes')) answers.private[index] = isPrivate;
+    }
   }
-  if (body.private_set === 'yes') answers.private = body.private === 'yes';
   return answers;
 }
 
@@ -193,25 +205,33 @@ function readDifferences(body: Record<string, unknown>): (PastedFact & { bagId: 
   }
 }
 
-/** The pasted document with every bag's private flag set from the review's tick, when the review sent one. */
-function withPrivate(json: string, isPrivate: boolean | undefined): string {
-  if (isPrivate === undefined) return json;
-  try {
-    const document: unknown = JSON.parse(json);
-    if (typeof document !== 'object' || document === null || !Array.isArray((document as { bags?: unknown }).bags)) {
-      return json;
-    }
-    for (const bag of (document as { bags: unknown[] }).bags) {
-      if (typeof bag !== 'object' || bag === null) continue;
-      const record = bag as Record<string, unknown>;
-      const personal = typeof record.personal === 'object' && record.personal !== null ? record.personal : {};
-      record.personal = { ...personal, private: isPrivate };
-    }
-    return JSON.stringify(document);
-  } catch {
-    // Not JSON: the contract check reports it.
-    return json;
-  }
+/** What identifies the pasted document: its content, not its spacing or line endings, which a browser changes. */
+function digest(json: string): string {
+  const parsed = parseBagsJson(json, pasteLimits);
+  return createHash('sha256')
+    .update(parsed.ok ? JSON.stringify(parsed.value) : json)
+    .digest('base64url');
+}
+
+/**
+ * The answers that outlive a change of the JSON: only the boxes ticked to keep a bean private, which the next review
+ * shows. Picks and unticked boxes were about other bags, and could publish a bean without asking.
+ */
+function ticksOnly(answers: Answers): Answers {
+  const ticked = Object.entries(answers.private).filter(([, isPrivate]) => isPrivate);
+  return { roasters: {}, coffees: {}, private: Object.fromEntries(ticked) };
+}
+
+/** The pasted document with the private flag of each bag whose box the user changed; the other bags keep their own. */
+function withPrivate(json: string, changed: Answers['private']): string {
+  const parsed = parseBagsJson(json, pasteLimits);
+  // Not valid: the save checks it again and reports it.
+  if (!parsed.ok) return json;
+  parsed.value.bags.forEach((bag, index) => {
+    const isPrivate = changed[index];
+    if (isPrivate !== undefined) bag.personal = { ...bag.personal, private: isPrivate };
+  });
+  return JSON.stringify(parsed.value);
 }
 
 const positive = (value: string | undefined) => (/^[1-9]\d{0,15}$/.test(value ?? '') ? Number(value) : 0);
@@ -222,11 +242,10 @@ type Outcome =
   | { status: 'needs_coffee'; bags: CoffeeQuestion[] }
   | { status: 'invalid'; errors: ContractError[] };
 
-function AddPage(props: { admin: boolean; json: string; answers: Answers; result?: Outcome }) {
+function AddPage(props: { admin: boolean; json: string; answers: Answers; result?: Outcome; changed?: boolean }) {
   const { result } = props;
   const parsed = result?.status === 'preview' ? parseBagsJson(props.json, pasteLimits) : undefined;
   const bags = parsed?.ok ? parsed.value.bags : [];
-  const isPrivate = props.answers.private ?? (bags.length > 0 && bags.every((bag) => bag.personal?.private === true));
   return (
     <AppPage title="Add bag" section="add" admin={props.admin}>
       <div class="page-head">
@@ -252,20 +271,28 @@ function AddPage(props: { admin: boolean; json: string; answers: Answers; result
         </section>
         {result !== undefined && (
           <section class="card">
+            {props.changed && (
+              <p class="callout" role="status">
+                The JSON changed since you checked it, so nothing is saved yet.
+              </p>
+            )}
+            {result.status !== 'invalid' && <input type="hidden" name="checked" value={digest(props.json)} />}
             <Outcome result={result} answers={props.answers} />
             {result.status === 'preview' && (
               <>
                 {bags.map((bag, index) => (
-                  <BagSummary bag={bag} preview={result.bags[index]} />
+                  <BagSummary
+                    index={index}
+                    bag={bag}
+                    isPrivate={props.answers.private[index] ?? bag.personal?.private === true}
+                    preview={result.bags[index]}
+                  />
                 ))}
                 {result.differences.length > 0 && <DifferencesNote differences={result.differences} />}
-                <input type="hidden" name="private_set" value="yes" />
-                <label class="check">
-                  <input type="checkbox" name="private" value="yes" checked={isPrivate} /> Keep this bean private
-                </label>
                 <p class="muted small">
-                  Leave it unticked to add the bean facts to the pool. Your roast date, plan, water, grind, notes and
-                  rating are never shared; only your rating counts, without your account, toward the collective rating.
+                  Leave a bag's “Keep this bean private” unticked to add its bean facts to the pool. Your roast date,
+                  plan, water, grind, notes and rating are never shared; only your rating counts, without your account,
+                  toward the collective rating.
                 </p>
                 <div class="actions">
                   <button class="button" type="submit" formaction="/add/save">
@@ -286,7 +313,9 @@ function AddPage(props: { admin: boolean; json: string; answers: Answers; result
 
 /** The errors, the questions with the earlier answers kept, or nothing for a preview (shown by the caller). */
 export function Outcome(props: { result: Outcome; answers: Answers }) {
-  const { result, answers } = props;
+  const { result } = props;
+  // JSON with an error gets changed before the next check, so its picks go, as for any changed JSON.
+  const answers = result.status === 'invalid' ? ticksOnly(props.answers) : props.answers;
   const kept = (
     <>
       {Object.entries(answers.roasters).map(([index, id]) =>
@@ -299,17 +328,19 @@ export function Outcome(props: { result: Outcome; answers: Answers }) {
           <input type="hidden" name={`coffee_${index}`} value={String(choice)} />
         ),
       )}
-      {answers.private !== undefined && result.status !== 'preview' && (
-        <>
-          <input type="hidden" name="private_set" value="yes" />
-          {answers.private && <input type="hidden" name="private" value="yes" />}
-        </>
-      )}
+      {result.status !== 'preview' &&
+        Object.entries(answers.private).map(([index, isPrivate]) => (
+          <>
+            <input type="hidden" name={`private_was_${index}`} value={isPrivate ? 'no' : 'yes'} />
+            {isPrivate && <input type="hidden" name={`private_${index}`} value="yes" />}
+          </>
+        ))}
     </>
   );
   if (result.status === 'invalid') {
     return (
       <div class="problem">
+        {kept}
         <h2>The JSON doesn't fit the contract</h2>
         <ul class="small">
           {result.errors.map((error) => (
@@ -367,7 +398,7 @@ export function Outcome(props: { result: Outcome; answers: Answers }) {
           <fieldset class="question">
             <legend>Is “{question.entered}” one of these coffees?</legend>
             <p class="muted small">
-              A coffee with a close name is already there. Pick it, or keep yours as a new coffee.
+              A coffee with this name or a close one is already there. Pick it, or keep yours as a new coffee.
             </p>
             {question.candidates.map((coffee) => (
               <label class="choice">
@@ -382,6 +413,7 @@ export function Outcome(props: { result: Outcome; answers: Answers }) {
               <input type="radio" name={`coffee_${question.index}`} value="new" required />
               <span>
                 <strong>A new coffee</strong>
+                <span class="muted small"> in the pool, where every account sees it</span>
               </span>
             </label>
           </fieldset>
@@ -403,8 +435,11 @@ const coffeeOutcome: Record<BagPreview['coffee'], (name: string) => string> = {
   new_private: (name) => `${name} becomes a private coffee that only you see.`,
 };
 
-function BagSummary(props: { bag: ContractBag; preview: BagPreview | undefined }) {
-  const { bag, preview } = props;
+function BagSummary(props: { index: number; bag: ContractBag; isPrivate: boolean; preview: BagPreview | undefined }) {
+  const { index, bag, isPrivate, preview } = props;
+  // Private without its own flag: the user picked their private coffee for it, or another bag here keeps this bean
+  // private. That decides it, not the box.
+  const followsPrivate = !isPrivate && (preview?.coffee === 'joins_private' || preview?.coffee === 'new_private');
   const water = bag.brew.water;
   return (
     <div class="bag-summary">
@@ -419,6 +454,20 @@ function BagSummary(props: { bag: ContractBag; preview: BagPreview | undefined }
                 : 'Your pick'}
           </span>
           <p class="muted small">{coffeeOutcome[preview.coffee](bag.coffee.name)}</p>
+          <input type="hidden" name={`private_was_${index}`} value={bag.personal?.private ? 'yes' : 'no'} />
+          <label class="check">
+            <input
+              type="checkbox"
+              name={`private_${index}`}
+              value="yes"
+              checked={isPrivate || followsPrivate}
+              disabled={followsPrivate}
+            />{' '}
+            Keep this bean private<span class="visually-hidden">: {bag.coffee.name}</span>
+          </label>
+          {followsPrivate && (
+            <p class="muted small">This bag shares a coffee you keep private, so it stays private too.</p>
+          )}
         </div>
       )}
       <h2>Bean facts</h2>

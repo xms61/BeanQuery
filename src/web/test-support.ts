@@ -67,8 +67,9 @@ export async function redeemed(request: ReturnType<typeof setup>['request'], db:
 
 /**
  * What a browser would post from a page's form: text and date inputs and hidden fields with their values, each
- * select's selected option (or its first), each textarea's text, and ticked checkboxes. A one-line input drops the line
- * breaks of its value, and any other field posts each as CRLF. Enough for this app's forms, whose markup it knows.
+ * select's selected option (or its first), each textarea's text, and ticked checkboxes, but nothing disabled. A one-line
+ * input drops the line breaks of its value, and any other field posts each as CRLF. Enough for this app's forms, whose
+ * markup it knows.
  */
 export function formValues(html: string): Record<string, string> {
   const decode = (text: string) =>
@@ -86,6 +87,7 @@ export function formValues(html: string): Record<string, string> {
     const type = attribute('type') ?? 'text';
     if (name === undefined || type === 'submit' || type === 'file') continue;
     if ((type === 'checkbox' || type === 'radio') && !/\bchecked\b/.test(tag)) continue;
+    if (/\bdisabled\b/.test(tag)) continue;
     const value = decode(attribute('value') ?? '');
     values[name] = type === 'hidden' ? crlf(value) : value.replaceAll('\n', '');
   }

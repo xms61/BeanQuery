@@ -106,7 +106,7 @@ The format BeanQuery imports and exports bags in. A user pastes it from an LLM c
 | `brew.grinder` | text or null | yes | Matched by name to one of the user's grinders, or added as a new one. Blank text means none |
 | `brew.grind` | text or null | yes | The one grind setting for this bag, for fresh beans, in the grinder's own notation, for example `"4.1"`. This is the only grind setting the app stores |
 | `personal` | object | no | The user's own fields. An LLM leaves it out; export fills it |
-| `personal.private` | true or false | no, default false | True keeps the bean out of the pool entirely |
+| `personal.private` | true or false | no, default false | True keeps the bean out of the pool entirely. Left out, a bean that another bag of the same JSON keeps private is private too, and one the account already keeps private asks before it is published; false publishes it without that question |
 | `personal.state` | `sealed`, `open`, `frozen` or `finished` | no, default `sealed` | Set by hand; the app never changes it |
 | `personal.rating` | 0 to 5 in steps of 0.5, or null | no | The user's rating |
 | `personal.rebuy` | true, false or null | no | Would buy again |
