@@ -5,7 +5,20 @@ import { addBag, type BagEditResult, rateBag, saveBagEdit } from '../../bag/mana
 import { type RepasteResult, repasteBag } from '../../bag/repaste.js';
 import { readCoffee } from '../../coffee/edit.js';
 import { searchPool, startingPoint } from '../../coffee/search.js';
-import { BagFormFields, bagToForm, FormErrors, type FormValues, formToBag, formToEdit, readForm } from '../bag-form.js';
+import {
+  BagFormFields,
+  bagToForm,
+  changedFacts,
+  coffeeToForm,
+  FormErrors,
+  type FormValues,
+  formToBag,
+  formToEdit,
+  readForm,
+  readShown,
+  ShownFacts,
+  VerdictFields,
+} from '../bag-form.js';
 import { AddTabs, LiveRegion } from '../components.js';
 import { type Env, requireAccount, todayFor } from '../context.js';
 import { origin, processLabel } from '../format.js';
@@ -17,7 +30,10 @@ export const editRoutes = new Hono<Env>();
 
 const positive = (value: unknown) => (typeof value === 'string' && /^[1-9]\d{0,15}$/.test(value) ? Number(value) : 0);
 const bagIdOf = (c: Context<Env>) => positive(c.req.param('id'));
-const noAnswers: Answers = { roasters: {}, coffees: {}, private: undefined };
+const noAnswers: Answers = { roasters: {}, coffees: {}, private: {} };
+
+/** The names the roaster and coffee questions are about. */
+const askedAbout = (values: FormValues) => JSON.stringify([values['roaster.name'], values['coffee.name']]);
 
 editRoutes.get('/add/manual', (c) => {
   const accountId = requireAccount(c);
@@ -40,16 +56,20 @@ editRoutes.post('/add/manual', async (c) => {
   if (accountId instanceof Response) return accountId;
   const body = await c.req.parseBody();
   const values = readForm(body);
-  const answers = readAnswers(body);
+  // The names stay editable next to the questions about them; an answer about another name doesn't count.
+  const answers = typeof body.asked === 'string' && body.asked !== askedAbout(values) ? noAnswers : readAnswers(body);
   const from = positive(body.from);
   const start = from > 0 ? startingPoint(c.var.config.db, accountId, from) : undefined;
-  const result = addBag(c.var.config.db, accountId, formToBag(values), {
+  const bag = formToBag(values) as { personal: Record<string, unknown> };
+  // The box starts unticked, so leaving it that way doesn't say "publish": a bean the account keeps private still asks.
+  if (bag.personal.private === false) delete bag.personal.private;
+  const result = addBag(c.var.config.db, accountId, bag, {
     ...(answers.roasters[0] === undefined ? {} : { roasterChoice: answers.roasters[0] }),
     ...(answers.coffees[0] === undefined ? {} : { coffeeChoice: answers.coffees[0] }),
   });
   if (result.status === 'saved') {
     if (result.differences.length === 0) return c.redirect(`/bags/${result.bagIds[0]}`, 303);
-    return c.html(<SavedPage c={c} accountId={accountId} bagIds={result.bagIds} differences={result.differences} />);
+    return c.html(<SavedPage admin={c.var.admin} bagIds={result.bagIds} differences={result.differences} />);
   }
   return c.html(
     <ManualPage admin={c.var.admin} values={values} answers={answers} result={result} from={start} fromId={from} />,
@@ -138,23 +158,27 @@ editRoutes.get('/bags/:id/edit', (c) => {
   if (accountId instanceof Response) return accountId;
   const detail = bagDetail(c.var.config.db, accountId, bagIdOf(c), todayFor(c, accountId));
   if (detail === undefined) return c.notFound();
-  return c.html(<EditPage c={c} detail={detail} values={bagToForm(detail.bag)} />);
+  const shown = coffeeToForm(detail.bag.coffee);
+  return c.html(<EditPage c={c} detail={detail} values={bagToForm(detail.bag)} shown={shown} />);
 });
 
 editRoutes.post('/bags/:id/edit', async (c) => {
   const accountId = requireAccount(c);
   if (accountId instanceof Response) return accountId;
   const bagId = bagIdOf(c);
+  const body = await c.req.parseBody();
+  // Read after the wait for the body, so the facts to keep are the ones the save replaces.
   const detail = bagDetail(c.var.config.db, accountId, bagId, todayFor(c, accountId));
   if (detail === undefined) return c.notFound();
-  const body = await c.req.parseBody();
   const values = readForm(body);
+  const shown = readShown(body) ?? coffeeToForm(detail.bag.coffee);
+  const edit = { ...formToEdit(values), coffee: changedFacts(values, shown, detail.bag.coffee) };
   const moveTo = positive(body.move_to);
-  const result = saveBagEdit(c.var.config.db, accountId, bagId, formToEdit(values), moveTo > 0 ? { moveTo } : {});
+  const result = saveBagEdit(c.var.config.db, accountId, bagId, edit, moveTo > 0 ? { moveTo } : {});
   if (result.status === 'saved') return c.redirect(`/bags/${bagId}`, 303);
   if (result.status === 'not_found') return c.notFound();
   return c.html(
-    <EditPage c={c} detail={detail} values={values} result={result} />,
+    <EditPage c={c} detail={detail} values={values} shown={shown} result={result} />,
     result.status === 'invalid' ? 400 : 409,
   );
 });
@@ -186,7 +210,7 @@ editRoutes.post('/bags/:id/repaste', async (c) => {
     return c.html(
       <AppPage title="Pasted" section="library" admin={c.var.admin}>
         <h1>Pasted onto the bag</h1>
-        <Differences c={c} accountId={accountId} bagIds={[bagId]} differences={result.differences} />
+        <Differences bagIds={[bagId]} differences={result.differences} />
         <a class="button" href={`/bags/${bagId}`}>
           Back to the bag
         </a>
@@ -204,7 +228,8 @@ editRoutes.post('/bags/:id/verdict', async (c) => {
   const accountId = requireAccount(c);
   if (accountId instanceof Response) return accountId;
   const bagId = bagIdOf(c);
-  const { personal } = formToBag(readForm(await c.req.parseBody())) as { personal: Record<string, unknown> };
+  const values = readForm(await c.req.parseBody());
+  const { personal } = formToBag(values) as { personal: Record<string, unknown> };
   const result = rateBag(c.var.config.db, accountId, bagId, {
     rating: personal.rating,
     rebuy: personal.rebuy,
@@ -214,11 +239,21 @@ editRoutes.post('/bags/:id/verdict', async (c) => {
   if (result.status === 'saved') return c.redirect(`/bags/${bagId}#rating`, 303);
   return c.html(
     <AppPage title="Your rating" section="library" admin={c.var.admin}>
-      <h1>Your rating</h1>
-      <FormErrors errors={result.errors} />
-      <a class="button secondary" href={`/bags/${bagId}#rating`}>
-        Back to the bag
-      </a>
+      <div class="page-head">
+        <h1>Your rating</h1>
+      </div>
+      <form method="post" action={`/bags/${bagId}/verdict`} class="card verdict">
+        <FormErrors errors={result.errors} />
+        <VerdictFields values={values} />
+        <div class="actions">
+          <button class="button" type="submit">
+            Save rating and notes
+          </button>
+          <a class="button quiet" href={`/bags/${bagId}#rating`}>
+            Cancel
+          </a>
+        </div>
+      </form>
     </AppPage>,
     400,
   );
@@ -269,7 +304,10 @@ function ManualPage(props: {
         <form method="post" action="/add/manual" class="card">
           {result?.status === 'invalid' && <FormErrors errors={result.errors} />}
           {result !== undefined && result.status !== 'invalid' && result.status !== 'preview' && (
-            <Outcome result={result} answers={props.answers} />
+            <>
+              <input type="hidden" name="asked" value={askedAbout(props.values)} />
+              <Outcome result={result} answers={props.answers} />
+            </>
           )}
           {props.from && <input type="hidden" name="from" value={String(props.fromId)} />}
           {props.from && (
@@ -317,6 +355,8 @@ function EditPage(props: {
   c: Context<Env>;
   detail: Detail;
   values: FormValues;
+  /** The coffee's facts as the form first showed them, so saving writes only the ones the user changed. */
+  shown: FormValues;
   result?: Exclude<BagEditResult, { status: 'saved' } | { status: 'not_found' }>;
 }) {
   const { detail, result } = props;
@@ -366,6 +406,7 @@ function EditPage(props: {
             </p>
           </div>
         )}
+        <ShownFacts shown={props.shown} />
         <BagFormFields values={props.values} withRoaster={false} inPool={detail.inPool} />
         <div class="actions">
           <button class="button" type="submit">
@@ -424,7 +465,10 @@ function RepastePage(props: {
           )}
           <h2>What pasting does</h2>
           <ul class="muted small">
-            <li>The bag's own fields in the JSON replace the old ones; personal fields it leaves out are kept.</li>
+            <li>
+              The bag's own fields in the JSON replace the old ones; personal fields and the alternative water it leaves
+              out are kept.
+            </li>
             <li>
               {detail.inPool
                 ? 'Bean facts only fill the pool coffee’s gaps. A value that differs is shown with a “Use mine” button.'

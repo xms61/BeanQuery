@@ -186,6 +186,63 @@ describe('parseBagsJson', () => {
     expect(errorsOf(document, exportLimits)).toEqual([]);
   });
 
+  test.each([
+    ['bags', 51, /50 bags/],
+    ['roaster_notes', 501, /500 roaster notes/],
+    ['grinders', 501, /500 grinders/],
+  ])('a list of %s over its limit is one error, and its entries are not checked', (list, length, message) => {
+    const document = { ...example(), [list]: Array.from({ length }, () => 0) };
+    expect(errorsOf(document)).toEqual([{ path: list, message: expect.stringMatching(message) }]);
+  });
+
+  test('lists the first 100 errors, and says how many there are', () => {
+    const document = example();
+    document.bags = Array.from({ length: 101 }, () => ({ ...firstBag(example()), lot: 1 }));
+
+    const errors = errorsOf(document, exportLimits);
+    expect(errors).toHaveLength(101);
+    expect(errors[99]?.path).toBe('bags[99].lot');
+    expect(errors[100]).toEqual({ path: '', message: expect.stringMatching(/first 100 of 101 errors/) });
+    document.bags.pop();
+    expect(errorsOf(document, exportLimits)).toHaveLength(100);
+  });
+
+  test('lists errors outside the bags first, so that many in the bags don’t hide them', () => {
+    const document = example();
+    document.grinders = [{ name: '', note: null }];
+    document.bags = Array.from({ length: 5000 }, () => ({ coffee: { varieties: Array(20).fill(1) } }));
+    const errors = errorsOf(document, exportLimits);
+    expect(errors).toHaveLength(101);
+    expect(errors[0]).toEqual({ path: 'grinders[0].name', message: 'Must not be empty' });
+    expect(errors[1]?.path).toBe('bags[0].roaster');
+    const inOneBag = errorsOf({ ...example(), bags: [document.bags[0]] }).length;
+    expect(errors[100]?.message).toBe(`These are the first 100 of ${1 + 5000 * inOneBag} errors`);
+  });
+
+  test('a name may have at most 1,500 characters once Unicode writes them out', () => {
+    const named = (name: string) => {
+      const document = example();
+      document.bags = [{ ...firstBag(document), coffee: { ...(firstBag(document).coffee as object), name } }];
+      return errorsOf(document);
+    };
+    // A Korean syllable is written out as three letters, and U+FDFA as 18 characters.
+    expect(named('각'.repeat(500))).toEqual([]);
+    expect(named('\ufdfa'.repeat(83))).toEqual([]);
+    expect(named('\ufdfa'.repeat(84))).toEqual([
+      { path: 'bags[0].coffee.name', message: expect.stringMatching(/1500 characters once .* written out/) },
+    ]);
+    // Over the plain limit, that is the only error: the name isn't written out to measure it.
+    expect(named('\ufdfa'.repeat(501))).toEqual([{ path: 'bags[0].coffee.name', message: 'At most 500 characters' }]);
+  });
+
+  test('cuts a long error message', () => {
+    const document = example();
+    for (let i = 0; i < 1000; i++) document[`unknown_${i}`] = 1;
+    const [error] = errorsOf(document);
+    expect(error?.message).toMatch(/^Unrecognized keys: "unknown_0".*…$/);
+    expect(error?.message.length).toBeLessThanOrEqual(301);
+  });
+
   test('a paste is at most 256 KB, checked before parsing', () => {
     const text = `${specExample}${' '.repeat(256 * 1024)}`;
     expect(parseBagsJson(text, pasteLimits)).toEqual({

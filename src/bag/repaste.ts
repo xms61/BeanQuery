@@ -26,7 +26,8 @@ export type RepasteResult =
 
 /**
  * Pastes JSON for one bag onto an existing own bag, by the contract's rule for it:
- * - The bag's own fields the JSON carries replace the old ones, and the personal fields it leaves out are kept.
+ * - The bag's own fields the JSON carries replace the old ones. The personal fields it leaves out are kept, and so is
+ *   the alternative water, while the bag still has a main water for it.
  * - A changed `personal.private` first makes the bean private or publishes it, as from the bag's page. Publishing can
  *   ask about a close pool coffee; the answer comes back as `coffeeChoice`.
  * - The coffee facts then go through matching again, as for a new bean. On a pool coffee they only fill gaps and come
@@ -56,7 +57,12 @@ export function repasteBag(
   if (!('roaster' in answer))
     return { status: 'needs_roaster', bags: [{ index: 0, entered: pasted.roaster.name, ...answer }] };
 
-  const merged = { ...pasted, personal: { ...current.personal, ...pasted.personal, private: isPrivate } };
+  const keptAlt = pasted.brew.water === null ? null : current.brew.water_alt;
+  const merged = {
+    ...pasted,
+    brew: { ...pasted.brew, water_alt: pasted.brew.water_alt === undefined ? keptAlt : pasted.brew.water_alt },
+    personal: { ...current.personal, ...pasted.personal, private: isPrivate },
+  };
   const oldNameKey = db
     .prepare('SELECT c.name_key FROM bag b JOIN coffee c ON c.id = b.coffee_id WHERE b.id = ?')
     .get(bagId)?.name_key;
@@ -64,7 +70,7 @@ export function repasteBag(
   // After publishing, a paste that still names the same coffee stays on the coffee the move chose, which may be a
   // close match the user picked under another name.
   let published: CloseCoffee | undefined;
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     if (isPrivate !== wasPrivate) {
       const moved = isPrivate
@@ -100,7 +106,7 @@ export function repasteBag(
     }
 
     const values = {
-      ...bagColumns(merged, merged.brew.grinder === null ? null : save.grinder(merged.brew.grinder)),
+      ...bagColumns(merged, save.grinder(merged.brew.grinder)),
       rated_on: ratedOn(db, bagId, merged.personal.rating ?? null),
     };
     const columns = Object.keys(values);

@@ -206,7 +206,9 @@ export function accountStats(db: DatabaseSync, accountId: number): AccountStats 
 export function printedAltitude(printed: string): number | null {
   const hasFeet = /\d\s*(?:ft|feet|′)(?![a-z])/i.test(printed);
   const hasMetres = /\d\s*(?:m|mts?|masl|msnm|meters?|metres?)(?![a-z])/i.test(printed);
-  const text = hasFeet && hasMetres ? printed.replace(/[\d.,'’  –-]+\s*(?:ft|feet|′)(?![a-z])/gi, ' ') : printed;
+  // Every run of numbers matches, with or without a unit after it, so no part of a long text is read twice.
+  const numberRun = /\d[\d.,'’  –-]*(\s*(?:ft|feet|′)(?![a-z]))?/gi;
+  const text = hasFeet && hasMetres ? printed.replace(numberRun, (run, unit) => (unit ? ' ' : run)) : printed;
   const feet = hasFeet && !hasMetres;
   const numbers = [...text.matchAll(/\d{1,3}(?:[.,'’  ]\d{3}(?!\d))+|\d+/g)]
     .map((match) => Number(match[0].replace(/[.,'’  ]/g, '')) * (feet ? 0.3048 : 1))

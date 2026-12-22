@@ -5,7 +5,7 @@ import { exportLimits, pasteLimits } from '../contract/bag-json.js';
 import { migrate } from '../db/migrate.js';
 import { openDatabase } from '../db.js';
 import { importRoasters } from '../roaster/import.js';
-import { importBags } from './import.js';
+import { importBags, Saver } from './import.js';
 
 const fixture = readFileSync(new URL('../contract/fixtures/owner-bags-2026-10-12.json', import.meta.url), 'utf8');
 
@@ -402,6 +402,115 @@ describe('importBags', () => {
         errors: [{ path: 'roaster_notes[1]', message: expect.stringMatching(/same roaster as roaster_notes\[0\]/) }],
       });
       expect(count(db, 'bag WHERE account_id = 2')).toBe(0);
+      db.close();
+    });
+
+    test('keeps the values of the first 100 facts that differ, and only counts the others', () => {
+      const db = seeded();
+      const doc = document();
+      doc.bags = [doc.bags[0]];
+      paste(db, 2, doc);
+      const differing = { ...doc.bags[0].coffee, region: 'Elsewhere', tasting_notes: ['Other'] };
+      doc.bags = Array.from({ length: 60 }, () => ({ ...doc.bags[0], coffee: differing }));
+      const result = importBags(db, 1, JSON.stringify(doc), { limits: exportLimits });
+      const { differences } = result as { differences: { field: string; pool: string | null; yours: string | null }[] };
+      expect(differences).toHaveLength(120);
+      expect(differences.slice(0, 100).every(({ pool, yours }) => pool !== null && yours !== null)).toBe(true);
+      expect(differences.slice(100).every(({ pool, yours }) => pool === null && yours === null)).toBe(true);
+      expect(differences[119]?.field).toBe('tasting_notes');
+    });
+
+    test('stays fast when an export adds many coffees to a roaster that has thousands', () => {
+      const db = seeded();
+      const add = db.prepare('INSERT INTO coffee (roaster_id, name, name_key, decaf) VALUES (1, ?, ?, 0)');
+      for (let i = 0; i < 4000; i++) add.run(`Lot ${i}`, `lot ${i}`);
+      const doc = document();
+      const named = (name: string) => ({ ...doc.bags[0], coffee: { ...doc.bags[0].coffee, name } });
+      // The last one is close to a coffee in the pool, so the import asks instead of saving.
+      doc.bags = [...Array.from({ length: 800 }, (_, i) => named(`Lot x${i}`)), named('Lot 7 Reserve')];
+
+      const started = performance.now();
+      const result = importBags(db, 1, JSON.stringify(doc), { limits: exportLimits });
+      expect(performance.now() - started).toBeLessThan(1500);
+      expect(result).toEqual({
+        status: 'needs_coffee',
+        bags: [{ index: 800, entered: 'Lot 7 Reserve', candidates: [{ id: 8, name: 'Lot 7', private: false }] }],
+      });
+      db.close();
+    });
+
+    test('refuses an export with more new beans than can be compared with their roaster’s coffees', () => {
+      const db = seeded();
+      const add = db.prepare('INSERT INTO coffee (roaster_id, name, name_key, decaf) VALUES (1, ?, ?, 0)');
+      for (let i = 0; i < 4000; i++) add.run(`Lot ${i}`, `lot ${i}`);
+      const doc = document();
+      doc.bags = Array.from({ length: 1001 }, (_, i) => ({
+        ...doc.bags[0],
+        coffee: { ...doc.bags[0].coffee, name: `Lot x${i}` },
+      }));
+      expect(importBags(db, 1, JSON.stringify(doc), { limits: exportLimits })).toEqual({
+        status: 'invalid',
+        errors: [{ path: 'bags', message: expect.stringMatching(/fewer bags at a time/) }],
+      });
+      expect(db.prepare('SELECT count(*) AS n FROM bag').get()).toEqual({ n: 0 });
+      db.close();
+    });
+
+    test('lists at most 50 close coffees, the account’s own first when there are more, and takes any as an answer', () => {
+      const db = seeded();
+      const add = db.prepare(
+        'INSERT INTO coffee (roaster_id, name, name_key, owner_account_id, decaf) VALUES (1, ?, ?, ?, 0)',
+      );
+      for (let i = 1; i <= 60; i++) add.run(`Lot ${i}`, `lot ${i}`, i === 60 ? 1 : null);
+      const doc = document();
+      doc.bags = [{ ...doc.bags[0], coffee: { ...doc.bags[0].coffee, name: 'Lot' } }];
+      const asked = paste(db, 1, doc) as { bags: { candidates: { name: string }[] }[] };
+      const names = asked.bags[0]?.candidates.map((coffee) => coffee.name);
+      expect(names).toEqual(['Lot 60', ...Array.from({ length: 49 }, (_, i) => `Lot ${i + 1}`)]);
+      const answered = importBags(db, 1, JSON.stringify(doc), { limits: pasteLimits, coffeeChoices: { 0: 55 } });
+      expect(answered).toMatchObject({ status: 'saved' });
+      expect(db.prepare('SELECT coffee_id FROM bag').get()).toEqual({ coffee_id: 55 });
+      db.close();
+    });
+
+    test('finds a grinder by its name in any case, without reading them all for every bag', () => {
+      const db = seeded();
+      db.exec("INSERT INTO grinder (account_id, name) VALUES (1, 'ÉCLAIR'), (2, 'Kinu')");
+      const save = new Saver(db, 1);
+      const started = performance.now();
+      const ids = Array.from({ length: 4000 }, (_, i) => save.grinder(`Grinder ${i}`));
+      expect(performance.now() - started).toBeLessThan(1000);
+      expect(new Set(ids).size).toBe(4000);
+      expect(save.grinder('  gRINDER 17 ', 'New burrs')).toBe(ids[17]);
+      expect(db.prepare('SELECT name, note FROM grinder WHERE id = ?').get(ids[17] ?? 0)).toEqual({
+        name: 'Grinder 17',
+        note: 'New burrs',
+      });
+      // As in SQLite, only A to Z have a second case; another account's grinder is never taken.
+      expect(save.grinder('Éclair')).toBe(1);
+      expect(save.grinder('éclair')).not.toBe(1);
+      expect(save.grinder('Kinu')).not.toBe(2);
+      // SQLite stores half a surrogate pair as U+FFFD, so the name is found again only in that form.
+      const broken = save.grinder('Kinu \ud800');
+      expect([save.grinder('Kinu \ud800'), new Saver(db, 1).grinder('Kinu \ud800')]).toEqual([broken, broken]);
+      db.close();
+    });
+
+    test('stays fast when an export names hundreds of unknown roasters', () => {
+      const db = seeded();
+      const listed = Array.from({ length: 9000 }, (_, i) => ({ slug: `nord-${i}`, name: `Nord ${i}`, otherNames: [] }));
+      importRoasters(db, listed);
+      const doc = document();
+      doc.bags = Array.from({ length: 500 }, (_, i) => ({ ...doc.bags[0], roaster: { name: `Nord ${i} Lab` } }));
+      doc.roaster_notes = [];
+
+      const started = performance.now();
+      const result = importBags(db, 1, JSON.stringify(doc), { limits: exportLimits });
+      expect(performance.now() - started).toBeLessThan(3000);
+      expect(result).toMatchObject({ status: 'needs_roaster', left: 400 });
+      const { bags } = result as { bags: { candidates: { slug: string }[] }[] };
+      expect(bags).toHaveLength(100);
+      expect(bags[7]?.candidates.map((roaster) => roaster.slug)).toEqual(['nord-kaffe', 'nord-7']);
       db.close();
     });
 

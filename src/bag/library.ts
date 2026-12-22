@@ -3,7 +3,7 @@ import type { ContractBag } from '../contract/bag-json.js';
 import { roasterNameKey } from '../roaster/name-key.js';
 import { readBag } from './export.js';
 
-export type Phase = 'resting' | 'rested' | 'peak' | 'past' | 'no_roast_date' | 'no_plan';
+export type Phase = 'resting' | 'rested' | 'peak' | 'past' | 'frozen' | 'no_roast_date' | 'no_plan';
 export type Plan = NonNullable<ContractBag['plan']>;
 export type BagState = 'sealed' | 'open' | 'frozen' | 'finished';
 
@@ -42,6 +42,7 @@ export interface LibraryFilter {
 
 /**
  * Where a bag is in its plan on `today`, a YYYY-MM-DD date in the user's time zone:
+ * - `frozen` while its state is frozen, whatever the day, because frozen coffee stops aging;
  * - `resting` before the rest window opens, `rested` from then until the peak, `peak` inside it, `past` after it;
  * - `no_roast_date` without a roast date, and `no_plan` with a date but no plan.
  */
@@ -49,14 +50,21 @@ export function phaseOn(
   roastDate: string | null,
   plan: Plan | null,
   today: string,
+  state: BagState,
 ): { phase: Phase; day: number | null } {
-  if (roastDate === null) return { phase: 'no_roast_date', day: null };
-  const day = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${roastDate}T00:00:00Z`)) / 86_400_000);
+  const day = roastDate === null ? null : daysBetween(roastDate, today);
+  if (state === 'frozen') return { phase: 'frozen', day };
+  if (day === null) return { phase: 'no_roast_date', day };
   if (plan === null) return { phase: 'no_plan', day };
   if (day < plan.rest.from) return { phase: 'resting', day };
   if (day < plan.peak.from) return { phase: 'rested', day };
   if (day <= plan.peak.to) return { phase: 'peak', day };
   return { phase: 'past', day };
+}
+
+/** Whole days from one YYYY-MM-DD date to another. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
 /**
@@ -96,6 +104,7 @@ export function library(
             dial_in_g: Number(row.dial_in_g),
           };
     const roastDate = text(row.roast_date);
+    const state = String(row.state) as BagState;
     return {
       bagId: Number(row.id),
       coffee: String(row.coffee),
@@ -107,10 +116,10 @@ export function library(
       roastDate,
       roastDatePrinted: text(row.roast_date_printed),
       roastDateStatus: String(row.roast_date_status),
-      ...phaseOn(roastDate, plan, today),
+      ...phaseOn(roastDate, plan, today, state),
       plan,
       rating: row.rating === null ? null : Number(row.rating),
-      state: String(row.state) as BagState,
+      state,
       private: row.owner_account_id !== null,
     };
   });
@@ -178,7 +187,7 @@ export function bagDetail(
     bagId,
     coffeeId: Number(row?.id),
     bag,
-    ...phaseOn(bag.roast_date.date, bag.plan, today),
+    ...phaseOn(bag.roast_date.date, bag.plan, today, bag.personal?.state ?? 'sealed'),
     inPool,
     // The collective rating belongs to pool coffees only.
     collective:

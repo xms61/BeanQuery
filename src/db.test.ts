@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { openDatabase } from './db.js';
 
@@ -15,5 +16,16 @@ describe('openDatabase', () => {
     const db = openDatabase(':memory:');
     expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
     db.close();
+  });
+
+  test('has every transaction take the write lock as it begins, since one that read first is refused without a wait', () => {
+    const source = new URL('.', import.meta.url);
+    const plain = readdirSync(source, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'))
+      .filter((file) =>
+        /['"`]BEGIN(?! IMMEDIATE['"`])[^'"`\n]*['"`]/.test(readFileSync(new URL(file, source), 'utf8')),
+      );
+
+    expect(plain, "use db.exec('BEGIN IMMEDIATE')").toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { getCookie } from 'hono/cookie';
 import { csrf } from 'hono/csrf';
@@ -52,21 +52,13 @@ export function createApp(config: WebConfig): Hono<Env> {
     }),
   );
   app.use(config.origin === undefined ? csrf() : csrf({ origin: config.origin }));
-  // Before any route parses a body. A paste is at most 256 KB of JSON, which form encoding can about triple.
-  const formLimit = bodyLimit({
-    maxSize: 1024 * 1024,
-    onError: (c) =>
-      c.html(
-        <CardPage title="Too large">
-          <h1>Too large</h1>
-          <p class="muted">That was more than 1 MB.</p>
-        </CardPage>,
-        413,
-      ),
+  // The standard allows a boundary of 70 characters at most.
+  const multipart = /^multipart\/form-data[ \t]*;[ \t]*boundary=("?)[^",;\s]{1,70}\1$/i;
+  app.use(async (c, next) => {
+    const type = c.req.header('content-type') ?? '';
+    if (/multipart/i.test(type) && !multipart.test(type)) return c.text('That form upload can’t be read.', 415);
+    await next();
   });
-  // An export upload (/import) and a saved roaster page (/admin/roasters/upload) set their own, larger limits.
-  const ownLimit = new Set(['/import', '/admin/roasters/upload']);
-  app.use((c, next) => (ownLimit.has(c.req.path) ? next() : formLimit(c, next)));
   app.use(async (c, next) => {
     // The assets are public and cacheable: no session is read or renewed, so no cache can keep a session cookie. The
     // health check needs no session either.
@@ -85,6 +77,21 @@ export function createApp(config: WebConfig): Hono<Env> {
     if (token !== undefined && accountId !== null && !setsSession) setSessionCookie(c, token);
     // Pages carry personal data and, once, an account number: no cache keeps them.
     if (!c.res.headers.has('Cache-Control')) c.res.headers.set('Cache-Control', 'no-store');
+  });
+  // Before any route parses a body. A paste is at most 256 KB of JSON, which form encoding can about triple. A visitor
+  // only ever sends an account number or an invite code, or a form whose session has ended.
+  const formLimit = bodyLimit({ maxSize: 1024 * 1024, onError: (c) => tooLarge(c, '1 MB') });
+  const visitorForms = new Set(['/sign-in', '/redeem']);
+  const visitorLimit = bodyLimit({
+    maxSize: 16 * 1024,
+    onError: (c) => (visitorForms.has(c.req.path) ? tooLarge(c, '16 KB') : c.redirect('/sign-in', 303)),
+  });
+  // An export upload (/import) and a saved roaster page (/admin/roasters/upload) set their own, larger limits, after
+  // they have checked the account.
+  const ownLimit = new Set(['/import', '/admin/roasters/upload']);
+  app.use((c, next) => {
+    if (ownLimit.has(c.req.path)) return next();
+    return c.get('accountId') == null ? visitorLimit(c, next) : formLimit(c, next);
   });
 
   app.get('/assets/app.css', (c) =>
@@ -167,4 +174,14 @@ export function createApp(config: WebConfig): Hono<Env> {
     );
   });
   return app;
+}
+
+function tooLarge(c: Context, limit: string) {
+  return c.html(
+    <CardPage title="Too large">
+      <h1>Too large</h1>
+      <p class="muted">That was more than {limit}.</p>
+    </CardPage>,
+    413,
+  );
 }

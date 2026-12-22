@@ -149,6 +149,64 @@ export function readForm(body: Record<string, unknown>): FormValues {
   return values;
 }
 
+/**
+ * The coffee's facts as the edit form first showed them, which it posts back as `was.coffee.region` and so on.
+ * Undefined for a form without them.
+ */
+export function readShown(body: Record<string, unknown>): FormValues | undefined {
+  const sent = Object.entries(body).filter(([name]) => name.startsWith('was.'));
+  const shown = readForm(Object.fromEntries(sent.map(([name, value]) => [name.slice('was.'.length), value])));
+  return shown['coffee.name'] === undefined ? undefined : shown;
+}
+
+/**
+ * A coffee's facts from the form, with every fact the user left as it was shown taken from the coffee as it is `now`.
+ * So saving doesn't undo what another account fixed since the form was opened, and a list isn't split at a comma inside
+ * one of its items. The altitude bounds count as one fact, because they are checked against each other.
+ */
+export function changedFacts(values: FormValues, shown: FormValues, now: ContractBag['coffee']): unknown {
+  const typed = formToBag(values).coffee as { [K in keyof ContractBag['coffee']]: unknown } & {
+    process: Record<string, unknown>;
+    altitude: Record<string, unknown>;
+  };
+  // A text field drops the line breaks of a value it shows, so they don't count as a change.
+  const oneLine = (text: string | undefined) => (text ?? '').replace(/[\r\n]+/g, '').trim();
+  const untouched = (...names: string[]) =>
+    names.every((name) => oneLine(values[`coffee.${name}`]) === oneLine(shown[`coffee.${name}`]));
+  const fact = (name: Exclude<keyof typeof now, 'process' | 'altitude'>) => (untouched(name) ? now : typed)[name];
+  const bounds = untouched('altitude.min_m', 'altitude.max_m') ? now.altitude : typed.altitude;
+  return {
+    name: fact('name'),
+    country: fact('country'),
+    region: fact('region'),
+    farm: fact('farm'),
+    producer: fact('producer'),
+    varieties: fact('varieties'),
+    process: {
+      printed: (untouched('process.printed') ? now : typed).process.printed,
+      category: (untouched('process.category') ? now : typed).process.category,
+    },
+    altitude: {
+      printed: (untouched('altitude.printed') ? now : typed).altitude.printed,
+      min_m: bounds.min_m,
+      max_m: bounds.max_m,
+    },
+    tasting_notes: fact('tasting_notes'),
+    decaf: fact('decaf'),
+  };
+}
+
+/** The facts as first shown, for `readShown`. */
+export function ShownFacts(props: { shown: FormValues }) {
+  return (
+    <>
+      {Object.entries(props.shown).map(([name, value]) => (
+        <input type="hidden" name={`was.${name}`} value={value} />
+      ))}
+    </>
+  );
+}
+
 /** A bag's form values, for editing it. */
 export function bagToForm(bag: ContractBag): FormValues {
   const values: FormValues = {};
@@ -224,9 +282,12 @@ export function coffeeToForm(coffee: ContractBag['coffee']): FormValues {
   return values;
 }
 
+/** Posted text with its line breaks as they were typed: a browser counts each as one character but posts CRLF. */
+export const postedText = (value: string) => value.replace(/\r\n?/g, '\n');
+
 /** Text as typed, trimmed; nothing for an empty field. */
 const textOf = (value: string | undefined) => {
-  const trimmed = (value ?? '').trim();
+  const trimmed = postedText(value ?? '').trim();
   return trimmed === '' ? null : trimmed;
 };
 

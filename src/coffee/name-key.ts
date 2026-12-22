@@ -38,7 +38,9 @@ const processWords = new Set([
  * tell two coffees apart ("Elida [Catuai ASD]" and "Elida [Geisha ASD]").
  */
 export function coffeeNameKey(name: string): string {
-  const withoutProcess = name.replace(/[[(]([^\])]*)[\])]/g, (_, inner: string) => {
+  // A bracket that never closes runs to the end and stays, so the rest of the name is read once.
+  const withoutProcess = name.replace(/[[(]([^\])]*)([\])]|$)/g, (bracket, inner: string, close: string) => {
+    if (close === '') return bracket;
     const words = roasterNameKey(inner).split(' ').filter(Boolean);
     return words.length > 0 && words.every((word) => processWords.has(word)) ? ' ' : ` ${inner} `;
   });

@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-10-14
+last-verified: 2026-12-22
 ---
 
 # Testing
@@ -16,7 +16,7 @@ last-verified: 2026-10-14
 ## Stack
 - Vitest ([vitest.config.ts](../vitest.config.ts)) runs `src/**/*.test.ts`. Each test file sits next to the module it tests.
 - `pnpm test` runs all of them; `pnpm vitest run src/db.test.ts` runs one file, and `pnpm vitest` re-runs on save.
-- Database tests open `openDatabase(':memory:')`, a fresh in-memory SQLite database per test, and never a real file.
+- Database tests open `openDatabase(':memory:')`, a fresh in-memory SQLite database per test. Only tests of locks and backups use a file, in a temp folder of their own.
 - No coverage threshold yet.
 
 ## Repo scripts

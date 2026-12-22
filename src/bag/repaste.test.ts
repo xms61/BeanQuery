@@ -48,7 +48,7 @@ describe('repasteBag', () => {
       farm: 'Sasaba Station',
     });
 
-    useMine(db, 2, 1, 'region', 'Sidama');
+    useMine(db, 2, 1, [{ field: 'region', yours: 'Sidama' }]);
     expect(db.prepare('SELECT region FROM coffee WHERE id = 1').get()).toEqual({ region: 'Sidama' });
     db.close();
   });
@@ -70,6 +70,33 @@ describe('repasteBag', () => {
       rating: 3,
       note: 'Lovely',
     });
+    db.close();
+  });
+
+  test('keeps the alternative water a paste leaves out, and clears it on null or with the main water', () => {
+    const db = seeded();
+    const altWater = () => db.prepare('SELECT water_alt_gh AS gh, water_alt_kh AS kh FROM bag WHERE id = 6').get();
+    const bag = sasabaBag();
+    bag.brew.water = { gh: 60, kh: 25 };
+    const paste = (change: (brew: Record<string, unknown>) => void) => {
+      const next = structuredClone(bag);
+      change(next.brew);
+      expect(repasteBag(db, 2, 6, one(next))).toMatchObject({ status: 'saved' });
+      return altWater();
+    };
+    const set = { gh: 90, kh: 40 };
+
+    expect(paste((brew) => (brew.water_alt = set))).toEqual(set);
+    expect(paste((brew) => delete brew.water_alt)).toEqual(set);
+    expect(paste((brew) => (brew.water_alt = null))).toEqual({ gh: null, kh: null });
+
+    // An alternative water needs a main one, so it goes when the paste says there is none.
+    paste((brew) => (brew.water_alt = set));
+    const none = paste((brew) => {
+      brew.water = null;
+      delete brew.water_alt;
+    });
+    expect(none).toEqual({ gh: null, kh: null });
     db.close();
   });
 
