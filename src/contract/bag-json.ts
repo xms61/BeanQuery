@@ -11,7 +11,8 @@ export interface ContractLimits {
 }
 
 export const pasteLimits: ContractLimits = { maxBytes: 256 * 1024, maxBags: 50 };
-export const exportLimits: ContractLimits = { maxBytes: 20 * 1024 * 1024, maxBags: 5000 };
+// Reading and showing a document can take 40 times its size in memory, and the server has 512 MB. A bag takes about 2 KB.
+export const exportLimits: ContractLimits = { maxBytes: 4 * 1024 * 1024, maxBags: 5000 };
 
 const maxText = 500;
 const maxListItems = 20;

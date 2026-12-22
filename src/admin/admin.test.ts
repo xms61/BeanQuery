@@ -210,6 +210,49 @@ describe('admin tools', () => {
     db.close();
   });
 
+  test.each([
+    ['altitude_min_m', 'filled'],
+    ['altitude_max_m', 'filled'],
+    ['altitude_min_m', 'cleared'],
+    ['altitude_max_m', 'cleared'],
+  ] as const)('undoing %s, when an edit %s both altitude bounds, undoes both', (field, how) => {
+    const db = seeded();
+    const coffee = fixture.bags[0].coffee;
+    const altitude = () => exportBags(db, 1).bags[0]?.coffee.altitude;
+    const none = { printed: null, min_m: null, max_m: null };
+    const range = { printed: null, min_m: 1800, max_m: 2000 };
+    const [before, after] = how === 'filled' ? [none, range] : [range, none];
+    editCoffee(db, 1, 1, { ...coffee, altitude: before });
+    editCoffee(db, 1, 1, { ...coffee, region: 'Sidama', altitude: after });
+    const undo = () => {
+      const log = editLog(db, 1, 1) as { editId: number; field: string }[];
+      return undoEdit(db, 1, log.find((e) => e.field === field)?.editId as number);
+    };
+
+    expect(altitude()).toEqual(after);
+    expect(undo()).toEqual({ status: 'saved', changed: ['altitude_min_m', 'altitude_max_m'] });
+    expect(altitude()).toEqual(before);
+    expect(exportBags(db, 1).bags[0]?.coffee.region).toBe('Sidama');
+    // The undo is an edit of both bounds too, so it can be undone in turn.
+    expect(undo()).toMatchObject({ status: 'saved' });
+    expect(altitude()).toEqual(after);
+    db.close();
+  });
+
+  test('undoing one changed altitude bound leaves the other', () => {
+    const db = seeded();
+    const coffee = fixture.bags[0].coffee;
+    const edit = (min_m: number, max_m: number) =>
+      editCoffee(db, 1, 1, { ...coffee, altitude: { printed: null, min_m, max_m } });
+    edit(1800, 2000);
+    edit(1900, 2100);
+    const [, min] = editLog(db, 1, 1) as { editId: number; field: string }[];
+    expect(min?.field).toBe('altitude_min_m');
+    expect(undoEdit(db, 1, min?.editId as number)).toEqual({ status: 'saved', changed: ['altitude_min_m'] });
+    expect(exportBags(db, 1).bags[0]?.coffee.altitude).toEqual({ printed: null, min_m: 1800, max_m: 2100 });
+    db.close();
+  });
+
   test('undo empties a list that a paste filled from nothing', () => {
     const db = seeded();
     db.exec('DELETE FROM coffee_variety WHERE coffee_id = 1');
@@ -329,6 +372,8 @@ describe('admin screens data', () => {
     expect(all.coffees.map((c) => c.name)).not.toContain('Secret Danta');
     expect(all.coffees.find((c) => c.name === 'Ethiopia Sasaba')).toMatchObject({ bags: 2, edits: 1 });
     expect(adminPoolCoffees(db, 1, 'nord danta')).toMatchObject({ total: 1, coffees: [{ name: 'Peru La Danta' }] });
+    expect(adminPoolCoffees(db, 1, 'nor dan')).toMatchObject({ total: 1, coffees: [{ name: 'Peru La Danta' }] });
+    expect(adminPoolCoffees(db, 1, 'nor tanat')).toMatchObject({ total: 0 });
     expect(adminPoolCoffees(db, 2)).toEqual({ status: 'not_admin' });
     db.close();
   });

@@ -164,7 +164,7 @@ function copyToPrivate(db: DatabaseSync, poolId: number, accountId: number): num
 }
 
 function inTransaction<T>(db: DatabaseSync, work: () => T, keep: (result: T) => boolean): T {
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     const result = work();
     db.exec(keep(result) ? 'COMMIT' : 'ROLLBACK');

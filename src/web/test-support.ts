@@ -64,3 +64,40 @@ export async function redeemed(request: ReturnType<typeof setup>['request'], db:
   const accountId = Number(db.prepare('SELECT max(id) AS id FROM account').get()?.id);
   return { number, cookie: sessionCookie(response) as string, accountId };
 }
+
+/**
+ * What a browser would post from a page's form: text and date inputs and hidden fields with their values, each
+ * select's selected option (or its first), each textarea's text, and ticked checkboxes, but nothing disabled. A one-line
+ * input drops the line breaks of its value, and any other field posts each as CRLF. Enough for this app's forms, whose
+ * markup it knows.
+ */
+export function formValues(html: string): Record<string, string> {
+  const decode = (text: string) =>
+    text
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&');
+  const crlf = (text: string) => text.replace(/\r?\n/g, '\r\n');
+  const values: Record<string, string> = {};
+  for (const [tag] of html.matchAll(/<input\b[^>]*>/g)) {
+    const attribute = (name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
+    const name = attribute('name');
+    const type = attribute('type') ?? 'text';
+    if (name === undefined || type === 'submit' || type === 'file') continue;
+    if ((type === 'checkbox' || type === 'radio') && !/\bchecked\b/.test(tag)) continue;
+    if (/\bdisabled\b/.test(tag)) continue;
+    const value = decode(attribute('value') ?? '');
+    values[name] = type === 'hidden' ? crlf(value) : value.replaceAll('\n', '');
+  }
+  for (const [, name, options] of html.matchAll(/<select\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) {
+    const option =
+      /<option value="([^"]*)" selected/.exec(options ?? '') ?? /<option value="([^"]*)"/.exec(options ?? '');
+    values[name as string] = decode(option?.[1] ?? '');
+  }
+  for (const [, name, text] of html.matchAll(/<textarea\b[^>]*\bname="([^"]+)"[^>]*>([\s\S]*?)<\/textarea>/g)) {
+    values[name as string] = crlf(decode(text ?? ''));
+  }
+  return values;
+}

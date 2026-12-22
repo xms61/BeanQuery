@@ -1,20 +1,22 @@
 import { type Context, Hono } from 'hono';
-import { bagDetail, type LibraryBag, type LibraryFilter, library, type Phase } from '../../bag/library.js';
+import { bagDetail, daysBetween, type LibraryBag, type LibraryFilter, library, type Phase } from '../../bag/library.js';
 import { type BagState, setBagState } from '../../bag/manage.js';
 import { dismissMidPeak, type Reminder, reminders } from '../../bag/reminders.js';
 import { bagToForm, VerdictFields } from '../bag-form.js';
 import { Legend, LiveRegion, PhasePill, PlanBar, RatingBeans } from '../components.js';
 import { type Env, requireAccount, todayFor } from '../context.js';
 import {
-  addDays,
+  altitudeText,
   dateRange,
   dayLabel,
   dayMonth,
+  dayNumber,
   dayRange,
   fullDate,
   longDate,
   origin,
   phaseLabels,
+  planDate,
   processLabel,
   shortDate,
   weekdayDate,
@@ -290,7 +292,7 @@ function LibraryTable(props: { bags: LibraryBag[] }) {
                 {bag.roastDate !== null ? (
                   <>
                     {shortDate(bag.roastDate)}
-                    <div class="muted small">{bag.day === null ? '' : `day ${dayLabel(bag.day)}`}</div>
+                    <div class="muted small">{bag.day === null ? '' : `day ${dayNumber(bag.day)}`}</div>
                   </>
                 ) : (
                   <>
@@ -377,7 +379,8 @@ function BagPage(props: { detail: NonNullable<ReturnType<typeof bagDetail>>; tod
 
       <section class="card">
         <p>
-          <PhasePill phase={phase} /> <strong>{phaseSentence(phase, day, roastDate, plan)}</strong>
+          <PhasePill phase={phase} />{' '}
+          <strong>{phaseSentence(phase, day, roastDate, plan, bag.personal?.frozen_on ?? null)}</strong>
         </p>
         {roastDate !== null && plan !== null && (
           <>
@@ -405,7 +408,7 @@ function BagPage(props: { detail: NonNullable<ReturnType<typeof bagDetail>>; tod
               </div>
               <div>
                 <span class="muted small">Mid-peak check</span>
-                <strong>{shortDate(addDays(roastDate, plan.mid_peak))}</strong>
+                <strong>{planDate(roastDate, plan.mid_peak)}</strong>
                 <span class="muted small">{dayLabel(plan.mid_peak)}, from a frozen tube</span>
               </div>
             </div>
@@ -488,7 +491,7 @@ function BagPage(props: { detail: NonNullable<ReturnType<typeof bagDetail>>; tod
               </tr>
               <tr>
                 <th>Altitude</th>
-                <td>{facts.altitude.printed ?? 'Not stated'}</td>
+                <td>{altitudeText(facts.altitude) ?? 'Not stated'}</td>
               </tr>
               <tr>
                 <th>Harvest</th>
@@ -577,21 +580,26 @@ function phaseSentence(
   day: number | null,
   roastDate: string | null,
   plan: NonNullable<ReturnType<typeof bagDetail>>['bag']['plan'],
+  frozenOn: string | null,
 ): string {
+  if (phase === 'frozen') {
+    const at = frozenOn !== null && roastDate !== null ? ` (${dayLabel(daysBetween(roastDate, frozenOn))})` : '';
+    return `${frozenOn === null ? 'No freeze date' : `Frozen on ${dayMonth(frozenOn)}${at}`}. Brew from frozen any time.`;
+  }
   if (roastDate === null || day === null) return 'No roast date, so no plan dates.';
-  const today = `Day ${dayLabel(day)}.`;
+  const today = `Day ${dayNumber(day)}.`;
   if (plan === null) return `${today} No plan.`;
-  const opens = dayMonth(addDays(roastDate, plan.portion.from));
-  const closes = dayMonth(addDays(roastDate, plan.portion.to));
+  const opens = planDate(roastDate, plan.portion.from, dayMonth);
+  const closes = planDate(roastDate, plan.portion.to, dayMonth);
   const portion = opens === closes ? `on ${opens}` : `between ${opens} and ${closes}`;
   switch (phase) {
     case 'resting':
       return `${today} Keep sealed. Open, portion and freeze ${portion}.`;
     case 'rested':
-      return `${today} Rested. Open, portion and freeze ${portion}; the peak starts ${dayMonth(addDays(roastDate, plan.peak.from))}.`;
+      return `${today} Rested. Open, portion and freeze ${portion}; the peak starts ${planDate(roastDate, plan.peak.from, dayMonth)}.`;
     case 'peak':
-      return `${today} In peak until ${dayMonth(addDays(roastDate, plan.peak.to))}.`;
+      return `${today} In peak until ${planDate(roastDate, plan.peak.to, dayMonth)}.`;
     default:
-      return `${today} Past peak since ${dayMonth(addDays(roastDate, plan.peak.to + 1))}.`;
+      return `${today} Past peak since ${planDate(roastDate, plan.peak.to + 1, dayMonth)}.`;
   }
 }

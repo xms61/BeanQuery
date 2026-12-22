@@ -302,7 +302,7 @@ export function migrate(db: DatabaseSync): void {
 
   for (const migration of migrations) {
     if (applied.has(migration.id)) continue;
-    db.exec('BEGIN');
+    db.exec('BEGIN IMMEDIATE');
     try {
       db.exec(migration.sql);
       record.run(migration.id, migration.name);

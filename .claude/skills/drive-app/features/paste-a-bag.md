@@ -18,8 +18,8 @@ Preconditions:
 - **Open.** Navigate to `http://127.0.0.1:3077/add`. The heading reads "Add bag".
 - **Paste.** `find` "textbox" (the only one), click it, press `ctrl+a`, and `type` the compact JSON of `$RUN/paste-one-bag.json` (print it with `node -e "process.stdout.write(JSON.stringify(require('./' + process.argv[1])))" $RUN/paste-one-bag.json`).
 - **Check.** `find` "Check" and click it. After the page settles, the URL is `/add/check`, the page says "Valid beanquery.bags/v1 with 1 bag", and a card shows Tanat and the coffee "Ethiopia - Elto [Hamasho 72h]".
-- **Save.** `find` "Save bag" and click it. The tab ends on `/bags/<id>` titled "Ethiopia - Elto [Hamasho 72h]", showing Tanat, "Roasted 29 Sept", the rest, peak and mid-peak dates, and the grinder "Fellow Ode Gen 2" at "4.2".
-- **Confirm.** Navigate to `/`. The library says "5 bags" and lists the coffee. Read the rows back from the database (the skill's Evidence section): bag 5 is that coffee, roaster Tanat, roast date 2026-09-29.
+- **Save.** `find` "Save bag" and click it. The tab ends on `/bags/<id>` titled "Ethiopia - Elto [Hamasho 72h]", showing Tanat, "Roasted" with the roast date from `paste-one-bag.json` (13 days ago), "Resting" at day +13, the rest, peak and mid-peak dates, and the grinder "Fellow Ode Gen 2" at "4.2".
+- **Confirm.** Navigate to `/`. The library says "5 bags" and lists the coffee. Read the rows back from the database (the skill's Evidence section): bag 5 is that coffee, roaster Tanat, with the roast date from the file.
 
 ## Gotchas
 - `form_input` turns the JSON into `[object Object]`; type it instead.

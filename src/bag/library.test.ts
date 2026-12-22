@@ -51,7 +51,7 @@ const roastedOn = (date: string | null) => (b: Record<string, unknown>) => {
 
 describe('phaseOn', () => {
   test('counts days from the roast date and names the phase', () => {
-    const at = (today: string) => phaseOn('2026-09-18', plan, today);
+    const at = (today: string) => phaseOn('2026-09-18', plan, today, 'sealed');
     expect(at('2026-09-18')).toEqual({ phase: 'resting', day: 0 });
     expect(at('2026-10-15')).toEqual({ phase: 'resting', day: 27 });
     expect(at('2026-10-16')).toEqual({ phase: 'rested', day: 28 });
@@ -61,8 +61,17 @@ describe('phaseOn', () => {
   });
 
   test('says when there is no roast date or no plan', () => {
-    expect(phaseOn(null, plan, '2026-10-12')).toEqual({ phase: 'no_roast_date', day: null });
-    expect(phaseOn('2026-09-18', null, '2026-10-12')).toEqual({ phase: 'no_plan', day: 24 });
+    expect(phaseOn(null, plan, '2026-10-12', 'open')).toEqual({ phase: 'no_roast_date', day: null });
+    expect(phaseOn('2026-09-18', null, '2026-10-12', 'open')).toEqual({ phase: 'no_plan', day: 24 });
+  });
+
+  test('a frozen bag is frozen on every day, with or without a roast date or a plan, until its state changes', () => {
+    expect(phaseOn('2026-09-18', plan, '2026-10-18', 'frozen')).toEqual({ phase: 'frozen', day: 30 });
+    expect(phaseOn('2026-09-18', plan, '2026-11-18', 'frozen')).toEqual({ phase: 'frozen', day: 61 });
+    expect(phaseOn('2026-09-18', null, '2026-10-12', 'frozen')).toEqual({ phase: 'frozen', day: 24 });
+    expect(phaseOn(null, plan, '2026-10-12', 'frozen')).toEqual({ phase: 'frozen', day: null });
+    expect(phaseOn('2026-09-18', plan, '2026-11-18', 'open')).toEqual({ phase: 'past', day: 61 });
+    expect(phaseOn('2026-09-18', plan, '2026-11-18', 'finished')).toEqual({ phase: 'past', day: 61 });
   });
 });
 
@@ -125,6 +134,21 @@ describe('library', () => {
 
     const { options } = library(db, 1, '2026-10-12', { roaster: 'Tanat' });
     expect(options.roasters).toEqual(['Nord Kaffe', 'Tanat']);
+    db.close();
+  });
+});
+
+describe('a frozen bag', () => {
+  test('is frozen in the library, in its phase filter and on its page, not past its peak', () => {
+    const db = seeded();
+    const frozen = bag(db, 1, 0, roastedOn('2026-07-01'));
+    const past = bag(db, 1, 1, roastedOn('2026-07-02'));
+    setBagState(db, 1, frozen, 'frozen', '2026-08-01');
+    const ids = (phase: 'frozen' | 'past') => library(db, 1, '2026-10-12', { phase }).bags.map((b) => b.bagId);
+
+    expect(ids('frozen')).toEqual([frozen]);
+    expect(ids('past')).toEqual([past]);
+    expect(bagDetail(db, 1, frozen, '2026-10-12')).toMatchObject({ phase: 'frozen', day: 103 });
     db.close();
   });
 });

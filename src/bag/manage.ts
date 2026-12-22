@@ -39,7 +39,7 @@ export function editBag(
   const parsed = parseBagFields(input);
   if (!parsed.ok) return { status: 'invalid', errors: parsed.errors };
   if (!ownsBag(db, accountId, bagId)) return { status: 'not_found' };
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     applyBagFields(db, accountId, bagId, parsed.value);
     db.exec('COMMIT');
@@ -81,7 +81,7 @@ export function saveBagEdit(
   if (!fields.ok || errors.length > 0) return { status: 'invalid', errors };
   if (!ownsBag(db, accountId, bagId)) return { status: 'not_found' };
 
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     if (options.moveTo !== undefined) {
       if (!moveBag(db, accountId, bagId, options.moveTo)) {
@@ -129,7 +129,7 @@ function ownsBag(db: DatabaseSync, accountId: number, bagId: number): boolean {
 
 /** Writes an own bag's checked fields inside the caller's transaction. */
 function applyBagFields(db: DatabaseSync, accountId: number, bagId: number, fields: BagFields): void {
-  const grinderId = fields.brew.grinder === null ? null : new Saver(db, accountId).grinder(fields.brew.grinder);
+  const grinderId = new Saver(db, accountId).grinder(fields.brew.grinder);
   const values = { ...bagColumns(fields, grinderId), rated_on: ratedOn(db, bagId, fields.personal?.rating ?? null) };
   const columns = Object.keys(values);
   db.prepare(

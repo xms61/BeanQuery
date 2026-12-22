@@ -19,8 +19,9 @@ export interface PoolCoffee {
 
 /**
  * The pool, for one account: every pool coffee, plus the account's own private coffees when asked (for "start from
- * the pool"), never another account's. A query matches when each of its words appears in the coffee's name, roaster,
- * country, region or varieties, ignoring case and accents. Sorted by roaster, then coffee.
+ * the pool"), never another account's. A query matches when each of its words appears, whole or in part, in the coffee's
+ * name, roaster, country, region or varieties, ignoring case and accents: the search runs while a word is still being
+ * typed. Sorted by roaster, then coffee.
  */
 export function searchPool(
   db: DatabaseSync,
@@ -67,12 +68,10 @@ export function searchPool(
     }))
     .filter(({ row, coffee }) => {
       if (words.length === 0) return true;
-      const haystack = new Set(
-        roasterNameKey(
-          [row.name_key, row.roaster_key, coffee.country, coffee.region, ...coffee.varieties].filter(Boolean).join(' '),
-        ).split(' '),
+      const haystack = roasterNameKey(
+        [row.name_key, row.roaster_key, coffee.country, coffee.region, ...coffee.varieties].filter(Boolean).join(' '),
       );
-      return words.every((word) => haystack.has(word));
+      return words.every((word) => haystack.includes(word));
     })
     .map(({ coffee }) => coffee);
 }

@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-10-13
+last-verified: 2026-12-22
 ---
 
 # Hosting and deploy
@@ -11,7 +11,7 @@ BeanQuery runs for invited users on the owner's Hetzner VPS, which already runs 
 ## Decision
 **The image.** The [Dockerfile](../../Dockerfile) follows ysto's:
 - Three stages on `node:26-alpine`, pinned by digest: the production dependencies and the TypeScript build, both made on the build platform since neither depends on the CPU, and the runtime.
-- The runtime holds `dist/`, the production dependencies and the font files, which the app reads from `src/web/assets/fonts/` because tsc copies no binary files. npm, corepack and yarn are removed. It runs as the non-root `node` user under `tini`, with a `HEALTHCHECK` on `/healthz`.
+- The runtime holds `dist/`, the production dependencies and the font files, which the app reads from `src/web/assets/fonts/` because tsc copies no binary files. The build installs Alpine's current fixes on top of the pinned image, since those often come out before the Node image is rebuilt; so two builds of one commit can differ in Alpine packages. npm, corepack and yarn are removed. It runs as the non-root `node` user under `tini`, with a `HEALTHCHECK` on `/healthz`.
 - [.dockerignore](../../.dockerignore) is an allowlist, so a database, a backup or a `.env` can't enter the image.
 
 **The services.** [deploy/compose.yml](../../deploy/compose.yml) runs the app with no published port, a read-only root, a tmpfs `/tmp`, no capabilities, `no-new-privileges`, 512 MB of memory, and logs rotated at 3 files of 10 MB.

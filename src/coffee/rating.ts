@@ -8,7 +8,7 @@ const minimumAccounts = 3;
  * coffees never get one, and deleted bags and accounts drop out because nothing is kept between rebuilds.
  */
 export function rebuildCollectiveRatings(db: DatabaseSync): { rated: number } {
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     db.exec('DELETE FROM coffee_rating');
     const rows = db

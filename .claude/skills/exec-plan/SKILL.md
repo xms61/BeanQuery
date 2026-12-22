@@ -20,6 +20,7 @@ The rules and the template are in [docs/PLANS.md](../../../docs/PLANS.md); this 
 
 ## While working
 - Tick milestones and log decisions in the same commits as the code, not at the end.
+- The change that ticks the last milestone also finishes the plan (below). A plan left in `active/` with every box ticked reads as open work to the next session.
 - Shortcuts go in the [tech-debt tracker](../../../docs/exec-plans/tech-debt-tracker.md) when you take them.
 
 ## Finish

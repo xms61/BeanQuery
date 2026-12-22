@@ -21,4 +21,4 @@ Preconditions:
 ## Gotchas
 - The page's script fills a hidden time-zone field; without it the account keeps the default zone (UTC in this run), which shifts the toasts' dates.
 - Every POST to /sign-in counts toward the rate limit, right or wrong: the 11th within 15 minutes from one client shows "Too many attempts". Restart the server to clear it, since limits are in memory.
-- The library opens with "Open, portion and freeze" toasts over the right side for the bags due today; their number grows with the date, since the fixture's roast dates are fixed.
+- The library opens with three toasts over the right side (the [baseline](README.md#baseline)); they can cover what you want to click there.

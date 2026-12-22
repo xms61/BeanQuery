@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-12-21
+last-verified: 2026-12-22
 ---
 
 # Bag JSON contract, `beanquery.bags/v1`
@@ -103,10 +103,10 @@ The format BeanQuery imports and exports bags in. A user pastes it from an LLM c
 | `brew.water.tds` | number from 0, or null | no | Total dissolved solids in ppm |
 | `brew.water_alt` | object or null | no | An alternative water, shaped like `brew.water`. Only with a `brew.water` |
 | `brew.kettle_c` | whole number from 70 to 100, or null | yes | Kettle temperature in °C |
-| `brew.grinder` | text or null | yes | Matched by name to one of the user's grinders, or added as a new one |
+| `brew.grinder` | text or null | yes | Matched by name to one of the user's grinders, or added as a new one. Blank text means none |
 | `brew.grind` | text or null | yes | The one grind setting for this bag, for fresh beans, in the grinder's own notation, for example `"4.1"`. This is the only grind setting the app stores |
 | `personal` | object | no | The user's own fields. An LLM leaves it out; export fills it |
-| `personal.private` | true or false | no, default false | True keeps the bean out of the pool entirely |
+| `personal.private` | true or false | no, default false | True keeps the bean out of the pool entirely. Left out, a bean that another bag of the same JSON keeps private is private too, and one the account already keeps private asks before it is published; false publishes it without that question |
 | `personal.state` | `sealed`, `open`, `frozen` or `finished` | no, default `sealed` | Set by hand; the app never changes it |
 | `personal.rating` | 0 to 5 in steps of 0.5, or null | no | The user's rating |
 | `personal.rebuy` | true, false or null | no | Would buy again |
@@ -124,17 +124,17 @@ Dates are `YYYY-MM-DD`.
 
   | Limit | Pasted JSON | Export file, through Import |
   | :-- | :-- | :-- |
-  | Size | 256 KB | 20 MB |
+  | Size | 256 KB | 4 MB, about 2,000 bags |
   | Bags | 50 | 5,000 |
 
   - Every text value is at most 500 characters. `varieties` and `tasting_notes` have at most 20 items, and `roaster_notes` and `grinders` at most 500 entries. When `bags`, `roaster_notes` or `grinders` is over its limit, that is the only error reported, and the entries are not checked.
-  - Manual entry and edits enforce the same text and list limits, so every export imports back.
+  - Manual entry and edits enforce the same text and list limits, so every export up to the size limit imports back.
 - **Untrusted input.** Every text value is stored as plain text and escaped wherever it is shown.
 - **Save as one.** Bags are saved in one transaction after the user reviews them. A bag whose roaster does not resolve stops the save until it does.
-- **Pasting onto an existing bag** replaces the bag's own fields that the JSON carries, and keeps the `personal` fields it leaves out.
+- **Pasting onto an existing bag** replaces the bag's own fields that the JSON carries. It keeps the `personal` fields and the `brew.water_alt` it leaves out; an explicit null clears them, and a null `brew.water` clears both waters.
   - The `coffee` facts go through matching again, as for a new bean. On a pool coffee they fill gaps, and each differing value is shown with a "Use mine" button. Using one edits the pool coffee for every account, as a manual edit does. On the user's private coffee they are edited in place.
   - `personal.private: true` on a published bag makes the bean private, and `false` on a private one publishes it.
-- **Dates come from offsets.** The app adds the plan's offsets to `roast_date.date` and works out today's phase. It never recomputes the windows.
+- **Dates come from offsets.** The app adds the plan's offsets to `roast_date.date` and works out today's phase. It never recomputes the windows. While `personal.state` is `frozen`, the phase is Frozen whatever the day, because frozen coffee stops aging.
 
 - **Not carried.** The app's own bookkeeping (row ids, timestamps, whether a bag came from JSON or manual entry, the raw pasted payload) is not part of the contract. An export and its re-import match on every field above.
 

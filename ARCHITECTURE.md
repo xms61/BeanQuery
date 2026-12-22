@@ -1,6 +1,6 @@
 ---
 status: draft
-last-verified: 2026-10-14
+last-verified: 2026-12-22
 ---
 
 # Architecture
@@ -37,4 +37,4 @@ Three layers, and dependencies point one way: `db → domain → web`.
 
 ## Invariants
 - Every database connection is opened with `openDatabase`, so foreign keys are enforced (`src/db.test.ts`).
-- Tests never touch a real database file; they use `:memory:` (see [TESTING.md](docs/TESTING.md)).
+- Tests never touch a real database; they use `:memory:`, or a file in a temp folder where a lock or a backup needs one (see [TESTING.md](docs/TESTING.md)).

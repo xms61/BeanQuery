@@ -36,7 +36,10 @@ export interface BagPreview {
 
 export type CoffeeChoice = number | 'new';
 
-/** A question for the user: is this bean one of these close coffees, or a new one? Nothing is saved until answered. */
+/**
+ * A question for the user: is this bean one of these coffees, with a close name or privately theirs, or a new one in
+ * the pool? Nothing is saved until answered.
+ */
 export interface CoffeeQuestion {
   index: number;
   entered: string;
@@ -52,7 +55,13 @@ export interface RoasterQuestion {
   candidates: Roaster[];
 }
 
-/** A pool coffee's value that differs from the pasted one. The pool keeps its value until the user picks theirs. */
+/** How many differing facts keep their values. A pool coffee's can be 10 KB, which every bag on it would repeat. */
+export const maxListed = 100;
+
+/**
+ * A pool coffee's value that differs from the pasted one. The pool keeps its value until the user picks theirs. Past
+ * the first `maxListed` of an import, both values are null: those are only counted.
+ */
 export interface Difference {
   index: number;
   field: string;
@@ -107,9 +116,15 @@ export function saveDocument(
   // Close matches come after the roasters, because they are looked for among the roaster's coffees.
   const targets: CoffeeTarget[] = [];
   const coffeeQuestions: CoffeeQuestion[] = [];
+  const beans = document.bags.map((bag, index) => `${resolved[index]?.roaster.id} ${coffeeNameKey(bag.coffee.name)}`);
+  const privateBeans = new Set(beans.filter((_, index) => document.bags[index]?.personal?.private));
   document.bags.forEach((bag, index) => {
     const { roaster } = resolved[index] as { roaster: Roaster };
-    const answer = resolveCoffee(db, accountId, bag, roaster.id, choices.coffees?.[index]);
+    // A bean that one bag here keeps private is private for its other bags too, unless they say `private: false`.
+    const answer =
+      bag.personal?.private === undefined && privateBeans.has(beans[index] as string)
+        ? 'private'
+        : resolveCoffee(db, accountId, bag, roaster.id, choices.coffees?.[index]);
     if (Array.isArray(answer)) coffeeQuestions.push({ index, entered: bag.coffee.name, candidates: answer });
     targets.push(Array.isArray(answer) ? undefined : answer);
   });
@@ -121,7 +136,7 @@ export function saveDocument(
   const save = new Saver(db, accountId, source);
   // Coffees with a higher id than this were created by this save, which the preview reports as new.
   const lastCoffee = Number(db.prepare('SELECT coalesce(max(id), 0) AS id FROM coffee').get()?.id);
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
     for (const grinder of document.grinders ?? []) save.grinder(grinder.name, grinder.note);
     const bagIds = document.bags.map((bag, index) => {
@@ -161,12 +176,14 @@ export function saveDocument(
   }
 }
 
-/** Where a bag's coffee goes: matched as usual, a new coffee, or a close coffee the user picked. */
-type CoffeeTarget = undefined | 'new' | CloseCoffee;
+/** Where a bag's coffee goes: matched as usual, a new coffee, the account's private one, or a coffee the user picked. */
+type CoffeeTarget = undefined | 'new' | 'private' | CloseCoffee;
 
 /**
- * For a published bean without an exact pool match, the close coffees to ask about, unless the user already picked
- * one of them or `new`. A private bean is only ever matched exactly, among the account's own coffees.
+ * For a published bean without an exact pool match, the coffees to ask about, unless the user already picked one of
+ * them or `new`: the close ones, and the account's own private coffee of the same name, because creating a pool coffee
+ * would publish a bean the user keeps private. An explicit `private: false` says to publish it, so only close names
+ * still ask. A private bean is only ever matched exactly, among the account's own coffees.
  */
 function resolveCoffee(
   db: DatabaseSync,
@@ -177,15 +194,21 @@ function resolveCoffee(
 ): CoffeeTarget | CloseCoffee[] {
   if (bag.personal?.private) return undefined;
   const nameKey = coffeeNameKey(bag.coffee.name);
-  const exact = db
-    .prepare('SELECT 1 FROM coffee WHERE owner_account_id IS NULL AND roaster_id = ? AND name_key = ?')
-    .get(roasterId, nameKey);
-  if (exact !== undefined) return undefined;
-  const candidates = closeCoffees(db, accountId, roasterId, nameKey);
+  const inPool =
+    db
+      .prepare('SELECT 1 FROM coffee WHERE owner_account_id IS NULL AND roaster_id = ? AND name_key = ?')
+      .get(roasterId, nameKey) !== undefined;
+  if (inPool && typeof choice !== 'number') return undefined;
+  const candidates = closeCoffees(db, accountId, roasterId, nameKey, {
+    ownSameName: bag.personal?.private !== false,
+  });
+  const picked = candidates.find((candidate) => candidate.id === choice);
+  // A private coffee the user picked keeps the bag, even when another account published the bean since the question.
+  if (inPool) return picked?.private ? picked : undefined;
   if (choice === 'new') return 'new';
   if (choice === undefined) return candidates.length > 0 ? candidates : undefined;
   // A stale or forged choice gets the question again.
-  return candidates.find((candidate) => candidate.id === choice) ?? candidates;
+  return picked ?? candidates;
 }
 
 export function resolveRoaster(
@@ -271,9 +294,13 @@ export class Saver {
     private readonly source: 'json' | 'manual' = 'json',
   ) {}
 
-  /** The account's grinder with this name, ignoring case and spaces, created if missing. A given note replaces the old one. */
-  grinder(enteredName: string, note?: string | null): number {
-    const name = enteredName.trim();
+  /**
+   * The account's grinder with this name, ignoring case and spaces, created if missing. A given note replaces the old
+   * one. A blank name is no grinder: the contract refuses a nameless one, so an export with it would not import back.
+   */
+  grinder(enteredName: string | null, note?: string | null): number | null {
+    const name = enteredName?.trim() ?? '';
+    if (name === '') return null;
     const existing = this.db
       .prepare('SELECT id FROM grinder WHERE account_id = ? AND lower(trim(name)) = lower(?)')
       .get(this.accountId, name);
@@ -311,7 +338,7 @@ export class Saver {
    */
   coffee(bag: ContractBag, index: number, roasterId: number, target?: CoffeeTarget): number {
     let coffeeId: number;
-    if (bag.personal?.private) coffeeId = this.privateCoffee(bag, roasterId);
+    if (bag.personal?.private || target === 'private') coffeeId = this.privateCoffee(bag, roasterId);
     else if (target !== undefined && target !== 'new' && target.private) coffeeId = target.id;
     // 'new' skips the close matches but still takes an exact one, which an earlier bag of this paste may have created.
     else coffeeId = this.poolCoffee(bag, index, roasterId, target === 'new' ? undefined : target?.id);
@@ -332,7 +359,7 @@ export class Saver {
     const values: Record<string, SQLInputValue> = {
       account_id: this.accountId,
       coffee_id: coffeeId,
-      ...bagColumns(bag, bag.brew.grinder === null ? null : this.grinder(bag.brew.grinder)),
+      ...bagColumns(bag, this.grinder(bag.brew.grinder)),
       rated_on: bag.personal?.rating == null ? null : today(),
       source: this.source,
       import_payload: this.source === 'json' ? JSON.stringify(bag) : null,
@@ -367,12 +394,7 @@ export class Saver {
     }
     const decaf = bag.coffee.decaf ? 1 : 0;
     if (Number(existing.decaf) !== decaf) {
-      this.differences.push({
-        index,
-        field: 'decaf',
-        pool: String(existing.decaf === 1),
-        yours: String(bag.coffee.decaf),
-      });
+      this.differ(index, 'decaf', String(existing.decaf === 1), String(bag.coffee.decaf));
     }
     this.compareList(index, coffeeId, 'varieties', 'coffee_variety', 'name', bag.coffee.varieties);
     this.compareList(index, coffeeId, 'tasting_notes', 'coffee_tasting_note', 'note', bag.coffee.tasting_notes);
@@ -392,7 +414,7 @@ export class Saver {
       this.db.prepare(`UPDATE coffee SET ${field} = ? WHERE id = ?`).run(yours, coffeeId);
       this.logEdit(coffeeId, field, null, String(yours));
     } else {
-      this.differences.push({ index, field, pool: String(pool), yours: String(yours) });
+      this.differ(index, field, String(pool), String(yours));
     }
   }
 
@@ -406,8 +428,13 @@ export class Saver {
       this.insertList(coffeeId, table, column, yours);
       this.logEdit(coffeeId, field, null, JSON.stringify(yours));
     } else {
-      this.differences.push({ index, field, pool: JSON.stringify(pool), yours: JSON.stringify(yours) });
+      this.differ(index, field, JSON.stringify(pool), JSON.stringify(yours));
     }
+  }
+
+  private differ(index: number, field: string, pool: string, yours: string) {
+    const values = this.differences.length < maxListed ? { pool, yours } : { pool: null, yours: null };
+    this.differences.push({ index, field, ...values });
   }
 
   private logEdit(coffeeId: number, field: string, oldValue: string | null, newValue: string) {

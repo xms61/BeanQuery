@@ -23,9 +23,16 @@ export function isCloseName(a: string, b: string): boolean {
 
 /**
  * The coffees a new bean's name is close to: the roaster's pool coffees and the account's own private coffees, never
- * another account's private ones. In id order.
+ * another account's private ones. With `ownSameName`, also the account's own private coffee with exactly that name. In
+ * id order.
  */
-export function closeCoffees(db: DatabaseSync, accountId: number, roasterId: number, nameKey: string): CloseCoffee[] {
+export function closeCoffees(
+  db: DatabaseSync,
+  accountId: number,
+  roasterId: number,
+  nameKey: string,
+  options: { ownSameName?: boolean } = {},
+): CloseCoffee[] {
   return db
     .prepare(
       `SELECT id, name, name_key, owner_account_id FROM coffee
@@ -33,6 +40,10 @@ export function closeCoffees(db: DatabaseSync, accountId: number, roasterId: num
        ORDER BY id`,
     )
     .all(roasterId, accountId)
-    .filter((row) => isCloseName(nameKey, String(row.name_key)))
+    .filter(
+      (row) =>
+        isCloseName(nameKey, String(row.name_key)) ||
+        (options.ownSameName && row.owner_account_id !== null && row.name_key === nameKey),
+    )
     .map((row) => ({ id: Number(row.id), name: String(row.name), private: row.owner_account_id !== null }));
 }

@@ -100,7 +100,7 @@ bagActionRoutes.post('/bags/:id/publish', async (c) => {
     return c.html(
       <AppPage title="Published" section="library" admin={c.var.admin}>
         <h1>Published</h1>
-        <Differences c={c} accountId={accountId} bagIds={[bagId]} differences={result.differences} />
+        <Differences bagIds={[bagId]} differences={result.differences} />
         <a class="button" href={`/bags/${bagId}`}>
           Back to the bag
         </a>
